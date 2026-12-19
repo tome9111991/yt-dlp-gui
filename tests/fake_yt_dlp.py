@@ -6,6 +6,9 @@ Steuerung über Umgebungsvariablen:
               danach hängt er; beim Download hängt er nach der ersten Datei)
   FAKE_ARGS   Datei, in die die Aufruf-Argumente als JSON geschrieben werden
   FAKE_CHILD  Datei, in die im Modus "slow" die PID eines Kindprozesses (wie ffmpeg) kommt
+
+Mit --print-to-file after_move:filepath LISTE legt er im Zielordner (-P) eine leere A.mp4 an
+und schreibt ihren Pfad in die Liste (wie yt-dlp nach dem Download).
 """
 import json
 import os
@@ -97,3 +100,9 @@ if slow:
     time.sleep(300)
 out("[download] Downloading item 2 of 2",
     "[download] B has already been recorded in the archive")
+if "--print-to-file" in args:
+    target = Path(args[args.index("-P") + 1]) / "A.mp4"
+    target.write_text("")
+    listfile = args[args.index("--print-to-file") + 2].replace("%%", "%")
+    with open(listfile, "a", encoding="utf-8") as f:
+        f.write(f"{target}\n")

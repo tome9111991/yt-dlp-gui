@@ -35,6 +35,7 @@ class Server:
         config.TOOLS_DIR = Path(self.tmp.name) / "bin"
         config.DENO = str(config.TOOLS_DIR / "deno")
         config.FFMPEG = str(config.TOOLS_DIR / "ffmpeg")
+        config.FFPROBE = str(config.TOOLS_DIR / "ffprobe")
         tools.GITHUB = (Path(self.tmp.name) / "github").as_uri()
         tools.tool_cache.clear()
         tools.latest.clear()

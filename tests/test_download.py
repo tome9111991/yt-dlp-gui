@@ -2,12 +2,16 @@
 
 Start:  python3 -m unittest discover -s tests   (im Projektordner)
 """
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from backend import download  # noqa: E402
+from backend import config, download  # noqa: E402
 
 
 class BuildCmd(unittest.TestCase):
@@ -92,6 +96,108 @@ class JobStatus(unittest.TestCase):
         job = {"state": "running", "log": ["x", "y"], "nlog": 10}  # Zeilen 0–7 schon verworfen
         st = download.job_status(job, since=2)
         self.assertEqual((st["log"], st["log_full"]), (["x", "y"], True))
+
+
+def stream(index, kind, codec, pix_fmt=None, cover=False):
+    return {"index": index, "codec_type": kind, "codec_name": codec, "pix_fmt": pix_fmt,
+            "disposition": {"attached_pic": int(cover)}}
+
+
+H264 = stream(0, "video", "h264", "yuv420p")
+AAC = stream(1, "audio", "aac")
+
+
+class Convert(unittest.TestCase):
+    def test_only_whatsapp_format_converts(self):
+        self.assertTrue(download.wants_convert({"format": "video_whatsapp"}))
+        self.assertFalse(download.wants_convert({"format": "video_720"}))
+        self.assertFalse(download.wants_convert({}))
+
+    def test_file_list_before_url_and_percent_escaped(self):
+        cmd = download.with_file_list(["yt-dlp", "-x", "--", "u"], "/tmp/a%b.txt")
+        self.assertEqual(cmd, ["yt-dlp", "-x", "--print-to-file", "after_move:filepath",
+                               "/tmp/a%%b.txt", "--", "u"])
+
+    def test_h264_aac_mp4_left_alone(self):
+        self.assertIsNone(download.convert_args([H264, AAC], ".mp4"))
+        self.assertIsNone(download.convert_args([H264], ".MP4"), "ohne Ton auch ok")
+
+    def test_vp9_opus_reencoded(self):
+        args = download.convert_args([stream(0, "video", "vp9", "yuv420p"), stream(1, "audio", "opus")], ".mp4")
+        self.assertEqual(args[args.index("-c:v") + 1], "libx264")
+        self.assertEqual(args[args.index("-pix_fmt") + 1], "yuv420p")
+        self.assertEqual(args[args.index("-c:a") + 1], "aac")
+
+    def test_only_wrong_part_reencoded(self):
+        args = download.convert_args([H264, stream(1, "audio", "opus")], ".mp4")
+        self.assertEqual((args[args.index("-c:v") + 1], args[args.index("-c:a") + 1]), ("copy", "aac"))
+        args = download.convert_args([stream(0, "video", "h264", "yuv420p10le"), AAC], ".mp4")
+        self.assertEqual((args[args.index("-c:v") + 1], args[args.index("-c:a") + 1]), ("libx264", "copy"))
+
+    def test_other_container_remuxed(self):
+        args = download.convert_args([H264, AAC], ".mkv")
+        self.assertEqual((args[args.index("-c:v") + 1], args[args.index("-c:a") + 1]), ("copy", "copy"))
+
+    def test_cover_image_ignored(self):
+        cover = stream(0, "video", "mjpeg", "yuvj420p", cover=True)
+        args = download.convert_args([cover, stream(1, "video", "av1", "yuv420p"), stream(2, "audio", "aac")], ".mp4")
+        self.assertEqual(args[:2], ["-map", "0:1"])
+        self.assertIsNone(download.convert_args([cover, AAC], ".m4a"), "ohne Video nichts tun")
+
+    def test_ffmpeg_progress(self):
+        job = {"percent": 0.0}
+        self.assertFalse(download.parse_ffmpeg_line(job, "out_time_us=N/A", 10))
+        self.assertFalse(download.parse_ffmpeg_line(job, "out_time_us=2500000", 10))
+        self.assertEqual(job["percent"], 25.0)
+        self.assertFalse(download.parse_ffmpeg_line(job, "progress=continue", 10))
+        self.assertTrue(download.parse_ffmpeg_line(job, "[libx264 @ 0x1] broken frame", 10))
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg fehlt")
+class ConvertFile(unittest.TestCase):
+    """Mit echtem ffmpeg: Testvideo erzeugen (kein Internet) und umwandeln."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        p = mock.patch.multiple(config, FFMPEG=shutil.which("ffmpeg"), FFPROBE=shutil.which("ffprobe"))
+        p.start()
+        self.addCleanup(p.stop)
+        self.job = {"log": [], "nlog": 0, "percent": 0.0, "phase": "download", "current": ""}
+
+    def make(self, name, vcodec):
+        path = Path(self.tmp.name) / name
+        subprocess.run([config.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=10",
+                        "-f", "lavfi", "-i", "sine", "-t", "1", "-c:v", vcodec, "-pix_fmt", "yuv420p", "-c:a", "aac", str(path)],
+                       check=True)
+        return path
+
+    def test_converts_to_h264_mp4(self):
+        src = self.make("Clip ä.mkv", "mpeg4")  # anderer Codec und Container
+        download.convert_file(self.job, src)
+        out = src.with_suffix(".mp4")
+        self.assertFalse(src.exists())
+        self.assertEqual([p.name for p in Path(self.tmp.name).iterdir()], [out.name], "keine Reste")
+        streams = download.probe(out)["streams"]
+        self.assertEqual([(s["codec_name"], s.get("pix_fmt")) for s in streams],
+                         [("h264", "yuv420p"), ("aac", None)])
+        self.assertEqual((self.job["current"], self.job["phase"]), ("Clip ä.mp4", "convert"))
+        self.assertGreater(self.job["percent"], 90)
+        self.assertNotIn("errors", self.job)
+
+    def test_compatible_file_untouched(self):
+        src = self.make("ok.mp4", "libx264")  # yuv420p wie in make()
+        before = src.stat().st_mtime_ns
+        download.convert_file(self.job, src)
+        self.assertEqual(src.stat().st_mtime_ns, before)
+        self.assertIn("Passt schon", self.job["log"][-1])
+
+    def test_broken_file_is_error(self):
+        src = Path(self.tmp.name) / "kaputt.mp4"
+        src.write_text("kein Video")
+        download.convert_file(self.job, src)
+        self.assertEqual(self.job["errors"], 1)
+        self.assertTrue(self.job["log"][-1].startswith("ERROR: [Umwandeln] kaputt.mp4"))
 
 
 if __name__ == "__main__":

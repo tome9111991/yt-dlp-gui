@@ -180,6 +180,12 @@ class UI(unittest.TestCase):
         self.assertTrue(self.ff.js("return $('gomsg').classList.contains('err') && !$('go').disabled"))
         self.shot("ui-startfehler")
 
+    def test_2a_convert_progress(self):
+        # Umwandeln für WhatsApp/Handy zeigt eigenen Text mit Prozent
+        self.assertTrue(self.ff.js("return [...$('format').options].some(o => o.value === 'video_whatsapp')"))
+        self.ff.js("showStatus({state: 'running', phase: 'convert', percent: 42, log: [], nlog: 0})")
+        self.assertEqual(self.text("pstate"), "Wandle für WhatsApp/Handy um … 42 %")
+
     def test_2b_folder_picker(self):
         self.load_playlist()
         base = tempfile.mkdtemp(prefix="ytgui-dirs-")

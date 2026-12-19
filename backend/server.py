@@ -124,7 +124,7 @@ class Handler(BaseHTTPRequestHandler):
                 cmd = download.build_cmd(b)
                 tools.check_ready()
                 folders.output_dir(b).mkdir(parents=True, exist_ok=True)
-                self.send_json({"job": download.start_job(cmd)})
+                self.send_json({"job": download.start_job(cmd, download.wants_convert(b))})
             elif self.path == "/api/tools/run":
                 tools.start_tool(b.get("tool"), b.get("action"))
                 self.send_json({"ok": True})

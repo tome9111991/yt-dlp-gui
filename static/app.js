@@ -258,7 +258,9 @@ function showStatus(j) {
   $("pitem").textContent = j.total ? `Video ${j.item} von ${j.total}` : "";
   $("pcur").textContent = j.current || "";
   if (j.state === "running") {
-    say("pstate", j.phase === "post" ? "Verarbeite …" : `Lade herunter … ${pct.toFixed(0)} %`);
+    say("pstate", j.phase === "post" ? "Verarbeite …"
+      : j.phase === "convert" ? `Wandle für WhatsApp/Handy um … ${pct.toFixed(0)} %`
+      : `Lade herunter … ${pct.toFixed(0)} %`);
   }
   // Server schickt nur neue Log-Zeilen (oder alles, wenn log_full)
   logLines = j.log_full ? j.log : logLines.concat(j.log);

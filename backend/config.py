@@ -18,6 +18,7 @@ YTDLP = shutil.which("yt-dlp") or str(TOOLS_DIR / ("yt-dlp" + EXE))
 DENO = "deno"
 # Für MP3/Sonos, Cover, Zusammenfügen von Bild und Ton; yt-dlp braucht auch ffprobe (liegt daneben)
 FFMPEG = "ffmpeg"
+FFPROBE = "ffprobe"
 DEFAULT_DIR = str(Path.home() / "Downloads" / "yt-dlp")
 # Frontend (HTML/CSS/JS) liegt in static/ im Projektordner
 STATIC_DIR = (Path(__file__).parent.parent / "static").resolve()
@@ -48,7 +49,11 @@ FORMATS = {
     "video_best": ["-t", "mp4"],
     "video_1080": ["-t", "mp4", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b"],
     "video_720": ["-t", "mp4", "-f", "bv*[height<=720]+ba/b[height<=720]/b"],
+    # WhatsApp/Handy: H.264 bevorzugt (-t mp4); gibt es keins, wandelt download.convert_file um
+    "video_whatsapp": ["-t", "mp4", "-f", "bv*[height<=720]+ba/b[height<=720]/b"],
     "audio_mp3": ["-t", "mp3", "--embed-metadata", "--embed-thumbnail"],
     "audio_orig": ["-f", "ba/b", "-x", "--embed-metadata"],
 }
+# Diese Formate werden nach dem Download in H.264/AAC umgewandelt, falls nötig
+CONVERT_FORMATS = {"video_whatsapp"}
 COOKIE_BROWSERS = {"", "firefox", "chrome", "chromium", "brave", "edge", "opera", "vivaldi"}

@@ -59,6 +59,11 @@ damit Änderungen zur Laufzeit überall ankommen – die Tests setzen z.B. `conf
 3. **Download:** `POST /api/download` baut den yt-dlp-Befehl (`build_cmd`) und startet ihn in
    einem Thread (`run_job`, eigene Prozessgruppe). Jede Ausgabezeile wertet `parse_line` aus
    (Fortschritt, Phase Download/Verarbeiten, aktuelle Datei, Fehler, übersprungen).
+   **WhatsApp/Handy** (`CONVERT_FORMATS` in `config.py`): `-t mp4` nimmt H.264 nur, wenn die Seite
+   es anbietet; sonst steckt z.B. VP9 in der MP4, und WhatsApp lehnt sie ab. Daher schreibt yt-dlp
+   die fertigen Dateien in eine Liste (`--print-to-file after_move:filepath`), danach prüft
+   `convert_file` jede mit ffprobe und wandelt nur um, was nicht schon H.264 (8 Bit) + AAC in MP4 ist
+   (ffmpeg, Fortschritt als Phase `convert`, abbrechbar).
 4. **Fortschritt:** Das Frontend fragt alle 800 ms `GET /api/job?id=…&since=…` ab und bekommt
    nur neue Log-Zeilen. Ist der Server weg, erscheint ein Hinweis und es wird weiter versucht.
    Nach Neuladen der Seite holt sie sich einen laufenden Download über `/api/active` zurück.
@@ -86,7 +91,7 @@ damit Änderungen zur Laufzeit überall ankommen – die Tests setzen z.B. `conf
 | POST    | `/api/dirs`       | `{path}` → Unterordner für die Ordnerauswahl (`path`, `wanted`, `parent`, `home`, `dirs`) |
 | POST    | `/api/mkdir`      | `{parent, name}` → legt Ordner an, Antwort wie `/api/dirs` für `parent` |
 | POST    | `/api/download`   | `{url, playlist, indices, format, outdir, folder, archive, cookies}` → `{job}` |
-| GET     | `/api/job?id=…&since=n` | Status, Prozent, Phase; Log ab Zeile n  |
+| GET     | `/api/job?id=…&since=n` | Status, Prozent, Phase (`download`, `post`, `convert`); Log ab Zeile n  |
 | GET     | `/api/active`     | ID des laufenden Downloads oder `null`        |
 | POST    | `/api/cancel`     | `{job}` → Download abbrechen                  |
 
@@ -153,13 +158,14 @@ Alles nur mit der Python-Standardbibliothek; es wird nichts aus dem Internet gel
 
 | Datei                    | Was                                                           | Dauer |
 |--------------------------|---------------------------------------------------------------|-------|
-| `tests/test_<modul>.py`  | Reine Funktionen, je Modul eine Datei: `test_download.py` (`build_cmd`, `parse_line`, `job_status`), `test_info.py` (`parse_info_line`), `test_tools.py` (`parse_version`, `is_newer`, `asset_name`, `sha_from_sums`), `test_folders.py` (`list_dirs`, `new_dir_path`), `test_tasks.py` (`last_error`) | < 1 s |
+| `tests/test_<modul>.py`  | Reine Funktionen, je Modul eine Datei: `test_download.py` (`build_cmd`, `parse_line`, `job_status`, `convert_args`; `convert_file` mit echtem ffmpeg, falls vorhanden), `test_info.py` (`parse_info_line`), `test_tools.py` (`parse_version`, `is_newer`, `asset_name`, `sha_from_sums`), `test_folders.py` (`list_dirs`, `new_dir_path`), `test_tasks.py` (`last_error`) | < 1 s |
 | `tests/test_server.py`   | HTTP-API, Programme installieren/aktualisieren, statische Dateien, Host/Origin-Schutz, Laden mit Fortschritt und Abbrechen, Download, Abbrechen (inkl. ffmpeg-Kindprozess), Aufräumen alter Jobs | ~4 s |
 | `tests/test_ui.py`       | Oberfläche in headless Firefox: Programmanzeige mit Installieren/Aktualisieren, Ladefortschritt, Filter/Häkchen, Sortieren, Ordnerauswahl, Download, Wiederaufnahme nach Neuladen, Abbrechen, Server weg | ~8 s, nur mit `YTGUI_UI=1` |
 
 Hilfsdateien:
 - `tests/fake_yt_dlp.py`: ersetzt yt-dlp in den Tests. Gibt eine Test-Playlist bzw. typische
   Download-Ausgabe aus (mit `-v` auch das Lade-Protokoll); Verhalten per `FAKE_YTDLP=fast|slow|error`.
+  Mit `--print-to-file` legt er eine leere `A.mp4` an und schreibt sie in die Dateiliste.
 - `tests/helpers.py`: startet den Server im Testprozess auf freiem Port, mit Fake-yt-dlp und
   temporärem Zielordner (`~/Downloads` wird nie angefasst). Auch Installationsordner und „GitHub“
   liegen im temporären Ordner (`fake_release` legt ein deno- bzw. ffmpeg-Release als `file://` an), es wird

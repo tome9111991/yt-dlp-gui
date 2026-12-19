@@ -319,6 +319,28 @@ class Download(ServerTest):
         self.assertEqual((st["state"], st["errors"]), ("error", 1))
         self.assertIn("1 Fehler", st["message"])
 
+    def test_whatsapp_converts_after_download(self):
+        # Fake-yt-dlp schreibt A.mp4 in die Dateiliste; ffmpeg fehlt im Test → verständlicher Fehler
+        with tempfile.TemporaryDirectory() as d:
+            args_file = Path(d) / "args.json"
+            with FakeEnv(FAKE_ARGS=str(args_file)):
+                st = self.s.wait(self.s.start(format="video_whatsapp", outdir=d))
+            args = json.loads(args_file.read_text())
+            i = args.index("--print-to-file")
+            self.assertEqual(args[i + 1], "after_move:filepath")
+            self.assertLess(i, args.index("--"))
+            self.assertFalse(Path(args[i + 2].replace("%%", "%")).exists(), "Dateiliste wird gelöscht")
+        self.assertEqual((st["state"], st["errors"]), ("error", 1))
+        self.assertTrue(any("[Umwandeln]" in l and "ffmpeg fehlt" in l for l in st["log"]))
+
+    def test_other_formats_not_converted(self):
+        with tempfile.TemporaryDirectory() as d:
+            args_file = Path(d) / "args.json"
+            with FakeEnv(FAKE_ARGS=str(args_file)):
+                st = self.s.wait(self.s.start(format="video_720", outdir=d))
+            self.assertNotIn("--print-to-file", json.loads(args_file.read_text()))
+        self.assertEqual(st["state"], "done")
+
     def test_invalid_request_creates_nothing(self):
         outdir = Path(self.s.tmp.name) / "darf-nicht-entstehen"
         code, r = self.s.request("/api/download", {"url": "u", "playlist": True, "indices": [],
