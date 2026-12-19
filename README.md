@@ -22,6 +22,7 @@ ytgui.py            Backend: HTTP-Server, JSON-API, startet yt-dlp als Unterproz
 static/index.html   Frontend: Seitenstruktur
 static/style.css    Frontend: Aussehen (hell/dunkel automatisch)
 static/app.js       Frontend: Logik im Browser (Filter, Auswahl, Fortschritt)
+static/favicon.svg  Logo als Tab-Symbol (dasselbe Logo steht eingebettet im Kopf von index.html)
 tests/              Tests (Unit, Server, Browser), siehe Abschnitt „Tests“
 ```
 

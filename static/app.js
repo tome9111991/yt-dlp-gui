@@ -119,8 +119,11 @@ function sortBy(key, dir) {
   });
   $("tbody").append(...rows.map(e => e.tr));  // append verschiebt vorhandene Zeilen
 }
-for (const th of document.querySelectorAll("th.sort"))
+for (const th of document.querySelectorAll("th.sort")) {
+  th.tabIndex = 0;
   th.onclick = () => sortBy(th.dataset.key, th.dataset.key === sortKey ? -sortDir : 1);
+  th.onkeydown = ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); th.click(); } };
+}
 function paint(e) {
   e.tr.classList.toggle("off", !e.on);
   e.box.checked = e.on;
@@ -136,7 +139,8 @@ function count() {
   if (!info) { $("go").disabled = true; return; }
   let n = 0, tot = 0;
   for (const e of info.entries) if (e.on) { n++; tot += e.duration || 0; }
-  $("count").textContent = `${n} von ${info.entries.length} ausgewählt · ${fmt(tot)} gesamt`;
+  $("count").textContent = `${n} von ${info.entries.length} ausgewählt`;
+  $("total").textContent = `${fmt(tot)} gesamt`;
   $("go").disabled = n === 0 || !!jobId;
 }
 
