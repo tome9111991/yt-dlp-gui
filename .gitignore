@@ -1,3 +1,50 @@
+# --- Python ---
 __pycache__/
-*.pyc
+*.py[cod]
 .pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Virtuelle Umgebungen
+.venv/
+venv/
+env/
+
+# --- yt-dlp / Downloads (falls ein Zielordner im Projekt landet) ---
+archiv.txt
+cookies.txt
+*.part
+*.ytdl
+*.temp
+*.mp4
+*.mkv
+*.webm
+*.m4a
+*.mp3
+*.opus
+*.ogg
+*.flac
+*.wav
+
+# --- Lokale Einstellungen / Geheimnisse ---
+.env
+.env.*
+.claude/settings.local.json
+
+# --- Editoren / IDEs ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# --- Betriebssystem ---
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Logs ---
+*.log
