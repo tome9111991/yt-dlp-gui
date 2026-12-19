@@ -34,7 +34,9 @@ sichtbar, Änderungen an `ytgui.py` erst nach Neustart des Servers.
    Kanal und Vorschaubild jedes Eintrags.
 2. **Auswählen:** Filter (Max. Länge, Ausschlusswörter) und Häkchen laufen nur im Browser.
    Von Hand gesetzte Häkchen bleiben bei Filteränderungen erhalten; „Filter neu anwenden“
-   verwirft sie. Ein Klick auf die Zeile setzt/entfernt das Häkchen.
+   verwirft sie. Ein Klick auf die Zeile setzt/entfernt das Häkchen. Ein Klick auf „#“, „Titel“
+   oder „Länge“ sortiert die Liste (nochmal klicken: absteigend); nur die Anzeige ändert sich,
+   heruntergeladen wird weiter in Playlist-Reihenfolge.
 3. **Download:** `POST /api/download` baut den yt-dlp-Befehl (`build_cmd`) und startet ihn in
    einem Thread (`run_job`, eigene Prozessgruppe). Jede Ausgabezeile wertet `parse_line` aus
    (Fortschritt, Phase Download/Verarbeiten, aktuelle Datei, Fehler, übersprungen).
@@ -116,7 +118,7 @@ Alles nur mit der Python-Standardbibliothek; es wird nichts aus dem Internet gel
 |--------------------------|---------------------------------------------------------------|-------|
 | `tests/test_ytgui.py`    | Reine Funktionen: `build_cmd`, `parse_line`, `job_status` …  | < 1 s |
 | `tests/test_server.py`   | HTTP-API, statische Dateien, Host/Origin-Schutz, Download, Abbrechen (inkl. ffmpeg-Kindprozess), Aufräumen alter Jobs | ~4 s |
-| `tests/test_ui.py`       | Oberfläche in headless Firefox: Filter/Häkchen, Download, Wiederaufnahme nach Neuladen, Abbrechen, Server weg | ~8 s, nur mit `YTGUI_UI=1` |
+| `tests/test_ui.py`       | Oberfläche in headless Firefox: Filter/Häkchen, Sortieren, Download, Wiederaufnahme nach Neuladen, Abbrechen, Server weg | ~8 s, nur mit `YTGUI_UI=1` |
 
 Hilfsdateien:
 - `tests/fake_yt_dlp.py`: ersetzt yt-dlp in den Tests. Gibt eine Test-Playlist bzw. typische

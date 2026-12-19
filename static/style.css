@@ -58,6 +58,11 @@ tbody tr:last-child td { border-bottom:0; }
 tbody tr { cursor:pointer; }
 tbody tr:hover td { background:var(--hover); }
 th { font-size:11px; color:var(--mut); font-weight:600; text-transform:uppercase; letter-spacing:.06em; }
+th.sort { cursor:pointer; user-select:none; white-space:nowrap; }
+th.sort:hover, th.sort.asc, th.sort.desc { color:var(--fg); }
+th.sort::after { display:inline-block; width:1em; margin-left:3px; text-align:center; content:""; }
+th.sort.asc::after { content:"▲"; font-size:8px; vertical-align:1px; }
+th.sort.desc::after { content:"▼"; font-size:8px; vertical-align:1px; }
 td.n, td.d { color:var(--mut); font-variant-numeric:tabular-nums; white-space:nowrap; font-size:13px; }
 td.d { text-align:right; }
 td.t { font-size:14px; }

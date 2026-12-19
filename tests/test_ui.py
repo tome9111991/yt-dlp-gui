@@ -78,6 +78,37 @@ class UI(unittest.TestCase):
         self.ff.js("$('all').click()")
         self.assertEqual(self.states(), [True] * 4)
 
+    def test_1b_sort(self):
+        self.load_playlist()
+        order = lambda: self.ff.js("return [...$('tbody').children].map(tr => +tr.querySelector('.n').textContent)")
+        click = lambda key: self.ff.js(f"$('sort-{key}').click()")
+        self.assertEqual(order(), [1, 2, 4, 5], "Standard: Playlist-Reihenfolge (Nr. 3 fehlt in der Test-Playlist)")
+
+        click("title")  # Endloser Mix, Night Drive, Ocean Waves, Sunset Groove
+        self.assertEqual(order(), [4, 2, 5, 1])
+        self.assertEqual(self.ff.js("return $('sort-title').getAttribute('aria-sort')"), "ascending")
+        click("title")
+        self.assertEqual(order(), [1, 5, 2, 4], "zweiter Klick: absteigend")
+
+        click("duration")  # 200, 300, 400, 7200
+        self.assertEqual(order(), [5, 1, 2, 4])
+        click("duration")
+        self.assertEqual(order(), [4, 2, 1, 5])
+
+        click("index")
+        self.assertEqual(order(), [1, 2, 4, 5])
+        click("index")
+        self.assertEqual(order(), [5, 4, 2, 1])
+
+        self.ff.js("$('tbody').children[0].querySelector('.title').click()")
+        self.assertEqual(self.states(), [True, True, True, False], "Klick trifft den richtigen Eintrag")
+        self.shot("ui-sortiert")
+
+        click("title")
+        self.ff.js("$('load').click()")  # ohne Neuladen der Seite
+        self.assertTrue(self.ff.wait("$('sort-index').classList.contains('asc')"), "Liste neu geladen")
+        self.assertEqual(order(), [1, 2, 4, 5], "neue Liste startet unsortiert")
+
     def test_2_download(self):
         self.load_playlist()
         out = tempfile.mkdtemp(prefix="ytgui-ui-")

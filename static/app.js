@@ -92,7 +92,35 @@ function buildTable() {
     frag.appendChild(tr);
   }
   $("tbody").replaceChildren(frag);
+  sortBy("index", 1);  // neue Liste startet in Playlist-Reihenfolge
 }
+
+// ---------- Sortieren ----------
+// Ordnet nur die vorhandenen Zeilen um; info.entries behält die Playlist-Reihenfolge.
+// Einträge ohne Länge stehen immer am Ende.
+const SORTS = {
+  index: (a, b) => a.index - b.index,
+  title: (a, b) => a.title.localeCompare(b.title, "de", {numeric: true, sensitivity: "base"}),
+  duration: (a, b) => a.duration - b.duration,
+};
+let sortKey = "index", sortDir = 1;  // 1 = aufsteigend, -1 = absteigend
+function sortBy(key, dir) {
+  sortKey = key; sortDir = dir;
+  for (const th of document.querySelectorAll("th.sort")) {
+    const on = th.dataset.key === key;
+    th.classList.toggle("asc", on && dir === 1);
+    th.classList.toggle("desc", on && dir === -1);
+    th.setAttribute("aria-sort", on ? (dir === 1 ? "ascending" : "descending") : "none");
+  }
+  if (!info) return;
+  const rows = info.entries.slice().sort((a, b) => {
+    if (key === "duration" && (a.duration == null) !== (b.duration == null)) return a.duration == null ? 1 : -1;
+    return dir * (SORTS[key](a, b) || 0) || a.index - b.index;
+  });
+  $("tbody").append(...rows.map(e => e.tr));  // append verschiebt vorhandene Zeilen
+}
+for (const th of document.querySelectorAll("th.sort"))
+  th.onclick = () => sortBy(th.dataset.key, th.dataset.key === sortKey ? -sortDir : 1);
 function paint(e) {
   e.tr.classList.toggle("off", !e.on);
   e.box.checked = e.on;
