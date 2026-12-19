@@ -1,4 +1,6 @@
 """Gemeinsame Hilfen für die Tests: Server im selben Prozess mit Fake-yt-dlp starten."""
+import hashlib
+import io
 import json
 import os
 import sys
@@ -7,6 +9,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import zipfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -24,8 +27,16 @@ class Server:
         FAKE.chmod(0o755)
         self.tmp = tempfile.TemporaryDirectory()
         ytgui.YTDLP = str(FAKE)
-        ytgui.DENO = "ytgui-test-kein-deno"  # gilt als fehlend; unabhängig vom echten deno
         ytgui.DEFAULT_DIR = str(Path(self.tmp.name) / "default")  # nie ~/Downloads anfassen
+        # Programme: Installationsordner und „GitHub“ im temporären Ordner (siehe fake_release);
+        # deno fehlt, bis ein Test es installiert – unabhängig vom echten deno
+        ytgui.TOOLS_DIR = Path(self.tmp.name) / "bin"
+        ytgui.DENO = str(ytgui.TOOLS_DIR / "deno")
+        ytgui.GITHUB = (Path(self.tmp.name) / "github").as_uri()
+        ytgui.tool_cache.clear()
+        ytgui.latest.clear()
+        ytgui.tool_task.clear()
+        ytgui.tool_task["state"] = "idle"
         ytgui.jobs.clear()
         ytgui.infos.clear()
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), ytgui.Handler)
@@ -38,6 +49,29 @@ class Server:
         self.srv.shutdown()
         self.srv.server_close()
         self.tmp.cleanup()
+
+    def fake_release(self, version="3.0.0", bad_sum=False):
+        """Legt ein deno-Release wie auf GitHub an (zip mit Skript, das die Version ausgibt)."""
+        asset = ytgui.asset_name("deno")
+        d = Path(self.tmp.name) / "github" / "denoland/deno/releases/latest/download"
+        d.mkdir(parents=True, exist_ok=True)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("deno" + ytgui.EXE, f"#!/bin/sh\necho 'deno {version} (stable, release)'\n")
+        data = buf.getvalue()
+        (d / asset).write_bytes(data)
+        sha = hashlib.sha256(b"anders" if bad_sum else data).hexdigest()
+        (d / (asset + ".sha256sum")).write_text(f"{sha}  {asset}\n")
+
+    def wait_tool(self, timeout=10):
+        """Wartet, bis Installieren/Aktualisieren fertig ist, und gibt /api/tools zurück."""
+        end = time.time() + timeout
+        while time.time() < end:
+            _, st = self.request("/api/tools")
+            if st["task"]["state"] != "running":
+                return st
+            time.sleep(0.05)
+        raise TimeoutError("Installieren läuft noch")
 
     def request(self, path, body=None, headers=None):
         """Gibt (Statuscode, JSON) zurück; Fehlerstatus wirft keine Exception."""

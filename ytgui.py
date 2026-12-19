@@ -5,7 +5,8 @@ Start:  python3 ~/yt-dlp-gui/ytgui.py
 Dann im Browser: http://127.0.0.1:8765  (öffnet sich automatisch)
 Beenden: Strg+C im Terminal.
 
-Läuft nur lokal (127.0.0.1), braucht nur Python 3 und yt-dlp (+ ffmpeg für MP3).
+Läuft nur lokal (127.0.0.1), braucht nur Python 3 und yt-dlp (+ ffmpeg für MP3, deno für YouTube).
+Fehlen yt-dlp oder deno, kann die Oberfläche sie installieren (und später aktualisieren).
 
 Aufbau:
   ytgui.py           Backend: HTTP-Server, JSON-API, Aufruf von yt-dlp
@@ -13,8 +14,11 @@ Aufbau:
   static/style.css   Frontend: Aussehen
   static/app.js      Frontend: Logik im Browser
 """
+import hashlib
+import io
 import json
 import os
+import platform
 import re
 import shlex
 import signal
@@ -22,15 +26,22 @@ import shutil
 import subprocess
 import sys
 import threading
+import urllib.request
 import uuid
 import webbrowser
+import zipfile
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 HOST, PORT = "127.0.0.1", 8765
-YTDLP = shutil.which("yt-dlp") or str(Path.home() / ".local/bin/yt-dlp")
+EXE = ".exe" if os.name == "nt" else ""
+# Hierhin installiert die GUI fehlende Programme (Linux/macOS wie üblich ~/.local/bin).
+# main() hängt den Ordner an den PATH an, damit yt-dlp ein dort installiertes deno findet.
+TOOLS_DIR = (Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "yt-dlp-gui" / "bin"
+             if os.name == "nt" else Path.home() / ".local" / "bin")
+YTDLP = shutil.which("yt-dlp") or str(TOOLS_DIR / ("yt-dlp" + EXE))
 # JS-Laufzeit, die yt-dlp für YouTube braucht; gesucht wie von yt-dlp selbst (über PATH)
 DENO = "deno"
 DEFAULT_DIR = str(Path.home() / "Downloads" / "yt-dlp")
@@ -97,6 +108,21 @@ def last_error(stderr: str) -> str:
     return (errs or lines or ["Unbekannter Fehler von yt-dlp"])[-1]
 
 
+# ---------- Programme: yt-dlp und deno prüfen, installieren, aktualisieren ----------
+# Installieren: fertige Programmdatei aus den offiziellen GitHub-Releases laden, Prüfsumme
+# vergleichen, nach TOOLS_DIR legen (geht so auch unter Windows, ohne Shell-Skript).
+# Aktualisieren macht jedes Programm selbst (yt-dlp -U, deno upgrade).
+GITHUB = "https://github.com"
+UA = {"User-Agent": "yt-dlp-gui"}
+TOOLS = {
+    "ytdlp": {"name": "yt-dlp", "repo": "yt-dlp/yt-dlp", "update": ["-U"], "sums": "SHA2-256SUMS"},
+    "deno": {"name": "deno", "repo": "denoland/deno", "update": ["upgrade"], "sums": "{asset}.sha256sum"},
+}
+tool_cache = {}                  # key → tool_info, damit nicht bei jeder Abfrage `--version` läuft
+latest = {}                      # key → neueste Version laut GitHub (check_latest, einmal beim Start)
+latest_check = {"running": False}
+tool_task = {"state": "idle"}    # Installieren/Aktualisieren, immer nur eins gleichzeitig
+
 VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
 
 
@@ -104,6 +130,22 @@ def parse_version(out: str) -> str:
     """Versionsnummer aus der Ausgabe von `--version` (yt-dlp: "2026.12.12", deno: "deno 2.9.9 (…)")."""
     m = VERSION_RE.search(out)
     return m.group(0) if m else ""
+
+
+def version_from_url(url: str) -> str:
+    """GitHub leitet …/releases/latest auf …/releases/tag/<version> um (deno mit „v“ davor)."""
+    return parse_version(url.rstrip("/").rsplit("/", 1)[-1])
+
+
+def is_newer(new: str, old: str) -> bool:
+    try:
+        return bool(new and old) and tuple(map(int, new.split("."))) > tuple(map(int, old.split(".")))
+    except ValueError:
+        return False
+
+
+def tool_cmd(key: str) -> str:
+    return {"ytdlp": YTDLP, "deno": DENO}[key]
 
 
 def tool_info(cmd: str) -> dict:
@@ -118,6 +160,144 @@ def tool_info(cmd: str) -> dict:
     except (OSError, subprocess.SubprocessError):
         version = ""
     return {"found": True, "path": path, "version": version}
+
+
+def tools_status(fresh: bool = False) -> dict:
+    out = {}
+    for key in TOOLS:
+        if fresh or key not in tool_cache:
+            tool_cache[key] = tool_info(tool_cmd(key))
+        info = tool_cache[key]
+        new = latest.get(key, "")
+        out[key] = dict(info, latest=new, update=info["found"] and is_newer(new, info["version"]))
+    out.update(checking=latest_check["running"], task=dict(tool_task), dir=str(TOOLS_DIR))
+    return out
+
+
+def latest_version(key: str) -> str:
+    req = urllib.request.Request(f"{GITHUB}/{TOOLS[key]['repo']}/releases/latest", headers=UA, method="HEAD")
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return version_from_url(r.geturl())
+
+
+def check_latest():
+    """Holt die neuesten Versionen (einmal beim Start). Offline → einfach keine Update-Anzeige."""
+    latest_check["running"] = True
+    try:
+        for key in TOOLS:
+            try:
+                latest[key] = latest_version(key)
+            except (OSError, ValueError):
+                pass
+    finally:
+        latest_check["running"] = False
+
+
+def asset_name(key: str, system: str = "", machine: str = "") -> str:
+    """Name der fertigen Programmdatei im GitHub-Release für dieses System."""
+    system = system or platform.system()
+    m = (machine or platform.machine()).lower()
+    if m not in ("x86_64", "amd64", "aarch64", "arm64") or system not in ("Linux", "Windows", "Darwin"):
+        raise ValueError(f"Für {system}/{m} gibt es keinen fertigen Download – bitte von Hand installieren.")
+    arm = m in ("aarch64", "arm64")
+    if key == "ytdlp":
+        return {"Linux": "yt-dlp_linux_aarch64" if arm else "yt-dlp_linux",
+                "Windows": "yt-dlp_arm64.exe" if arm else "yt-dlp.exe",
+                "Darwin": "yt-dlp_macos"}[system]
+    triple = {"Linux": "unknown-linux-gnu", "Windows": "pc-windows-msvc", "Darwin": "apple-darwin"}[system]
+    return f"deno-{'aarch64' if arm else 'x86_64'}-{triple}.zip"
+
+
+def sha_from_sums(sums: str, asset: str) -> str:
+    """Prüfsumme für `asset` aus einer Datei mit Zeilen „<sha256>  <dateiname>“."""
+    for line in sums.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1].lstrip("*") == asset:
+            return parts[0].lower()
+    raise ValueError(f"Keine Prüfsumme für {asset} gefunden.")
+
+
+def fetch(url: str, task: dict = None) -> bytes:
+    """Lädt eine Datei; mit `task` steht der Fortschritt in task["percent"]."""
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30) as r:
+        total = int(r.headers.get("Content-Length") or 0)
+        buf = bytearray()
+        while chunk := r.read(1 << 18):
+            buf += chunk
+            if task is not None and total:
+                task["percent"] = round(100 * len(buf) / total, 1)
+    return bytes(buf)
+
+
+def install_tool(key: str, task: dict) -> Path:
+    t = TOOLS[key]
+    asset = asset_name(key)
+    base = f"{GITHUB}/{t['repo']}/releases/latest/download/"
+    expect = sha_from_sums(fetch(base + t["sums"].format(asset=asset)).decode(errors="replace"), asset)
+    data = fetch(base + asset, task)
+    if hashlib.sha256(data).hexdigest() != expect:
+        raise ValueError("Download beschädigt (Prüfsumme stimmt nicht), nichts installiert.")
+    name = t["name"] + EXE
+    if asset.endswith(".zip"):
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            try:
+                data = z.read(name)
+            except KeyError:
+                raise ValueError(f"{name} fehlt im Download.") from None
+    TOOLS_DIR.mkdir(parents=True, exist_ok=True)
+    target = TOOLS_DIR / name
+    part = target.with_name(name + ".part")  # erst komplett schreiben, dann umbenennen
+    part.write_bytes(data)
+    part.chmod(0o755)
+    os.replace(part, target)
+    return target
+
+
+def update_tool(key: str):
+    path = shutil.which(tool_cmd(key))
+    if not path:
+        raise ValueError("nicht gefunden.")
+    r = subprocess.run([path, *TOOLS[key]["update"]], capture_output=True, text=True,
+                       errors="replace", timeout=600)
+    if r.returncode != 0:
+        raise ValueError(last_error(r.stderr + "\n" + r.stdout))
+
+
+def run_tool(key: str, action: str):
+    name = TOOLS[key]["name"]
+    try:
+        if action == "install":
+            install_tool(key, tool_task)
+        else:
+            update_tool(key)
+    except Exception as e:  # noqa: BLE001 – jeder Fehler soll als Meldung ankommen
+        tool_task.update(state="error", message=f"{name}: {e}")
+        return
+    info = tool_cache[key] = tool_info(tool_cmd(key))
+    verb = "installiert" if action == "install" else "aktualisiert"
+    tool_task.update(state="done", message=f"{name} {info['version']} {verb}." if info["found"]
+                     else f"{name} {verb}, wird aber nicht gefunden – liegt {TOOLS_DIR} im PATH?")
+
+
+def start_tool(key: str, action: str):
+    if key not in TOOLS or action not in ("install", "update"):
+        raise ValueError("Unbekannte Aktion.")
+    with jobs_lock:
+        if tool_task["state"] == "running":
+            raise ValueError("Es wird schon etwas installiert oder aktualisiert.")
+        if any(j["state"] == "running" for j in list(jobs.values()) + list(infos.values())):
+            raise ValueError("Bitte warten, bis Laden bzw. Download fertig ist.")
+        tool_task.clear()
+        tool_task.update(state="running", tool=key, action=action, percent=None, message="")
+    threading.Thread(target=run_tool, args=(key, action), daemon=True).start()
+
+
+def check_ready():
+    """Vor Laden/Download: yt-dlp muss da sein und darf nicht gerade ersetzt werden."""
+    if tool_task["state"] == "running":
+        raise ValueError("yt-dlp bzw. deno wird gerade installiert oder aktualisiert – bitte kurz warten.")
+    if not shutil.which(YTDLP):
+        raise ValueError("yt-dlp fehlt – oben rechts auf „Installieren“ klicken.")
 
 
 def info_cmd(url: str, cookies: str) -> list:
@@ -486,7 +666,7 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/config":
             self.send_json({"default_dir": DEFAULT_DIR})
         elif u.path == "/api/tools":
-            self.send_json({"ytdlp": tool_info(YTDLP), "deno": tool_info(DENO)})
+            self.send_json(tools_status(fresh=q.get("fresh") == "1"))
         else:
             self.send_static(u.path.lstrip("/") or "index.html")
 
@@ -502,6 +682,7 @@ class Handler(BaseHTTPRequestHandler):
                 cookies = b.get("cookies") or ""
                 if cookies not in COOKIE_BROWSERS:
                     raise ValueError("Unbekannter Browser.")
+                check_ready()
                 self.send_json({"task": start_info(url, cookies)})
             elif self.path == "/api/info/cancel":
                 task = infos.get(b.get("task"))
@@ -525,8 +706,12 @@ class Handler(BaseHTTPRequestHandler):
                 if (b.get("cookies") or "") not in COOKIE_BROWSERS:
                     raise ValueError("Unbekannter Browser.")
                 cmd = build_cmd(b)
+                check_ready()
                 output_dir(b).mkdir(parents=True, exist_ok=True)
                 self.send_json({"job": start_job(cmd)})
+            elif self.path == "/api/tools/run":
+                start_tool(b.get("tool"), b.get("action"))
+                self.send_json({"ok": True})
             elif self.path == "/api/cancel":
                 job = jobs.get(b.get("job"))
                 if job and job["state"] == "running":
@@ -541,8 +726,12 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    if not Path(YTDLP).exists():
-        sys.exit("yt-dlp nicht gefunden. Installieren mit: pip install -U yt-dlp")
+    # Von der GUI installierte Programme sollen gefunden werden (auch von yt-dlp selbst: deno)
+    path = os.environ.get("PATH", "")
+    if str(TOOLS_DIR) not in path.split(os.pathsep):
+        os.environ["PATH"] = path + os.pathsep + str(TOOLS_DIR) if path else str(TOOLS_DIR)
+    if not shutil.which(YTDLP):
+        print("Hinweis: yt-dlp nicht gefunden – in der Oberfläche oben rechts auf „Installieren“ klicken.")
     if not (STATIC_DIR / "index.html").is_file():
         sys.exit(f"Frontend fehlt: {STATIC_DIR}/index.html nicht gefunden.")
     # Strg+C ausdrücklich aktivieren: Beim Start per Doppelklick ("Im Terminal ausführen")
@@ -554,6 +743,8 @@ def main():
         if hasattr(signal, sig):
             signal.signal(getattr(signal, sig), signal.default_int_handler)
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    latest_check["running"] = True  # schon vor dem Thread, damit die Seite auf das Ergebnis wartet
+    threading.Thread(target=check_latest, daemon=True).start()
     url = f"http://{HOST}:{PORT}"
     print(f"yt-dlp GUI läuft auf {url}  (Beenden mit Strg+C)")
     if "--no-browser" not in sys.argv:

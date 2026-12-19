@@ -43,6 +43,14 @@ mode = os.environ.get("FAKE_YTDLP", "fast")
 if os.environ.get("FAKE_ARGS"):
     Path(os.environ["FAKE_ARGS"]).write_text(json.dumps(args))
 
+if args == ["-U"]:  # Selbst-Update
+    if mode == "error":
+        print("ERROR: You installed yt-dlp with pip or using the wheel from PyPi; Use that to update",
+              file=sys.stderr)
+        sys.exit(1)
+    out("Updated yt-dlp to stable@2099.01.01")
+    sys.exit(0)
+
 if "-J" in args:  # Info-Abruf; mit -v Protokoll wie yt-dlp nach stderr
     def log(line, pause=0.0):
         if "-v" in args:

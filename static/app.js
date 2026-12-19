@@ -361,27 +361,66 @@ function renderLog(toBottom = false) {
 }
 $("logbox").addEventListener("toggle", () => renderLog(true));
 
-// ---------- Installierte Programme (oben rechts) ----------
+// ---------- Programme (oben rechts): Version, Update, Installieren ----------
+// Neueste Versionen holt der Server einmal beim Start; solange er sucht (checking) oder
+// gerade installiert/aktualisiert, wird nachgefragt.
+const TOOL_NAMES = {ytdlp: "yt-dlp", deno: "deno"};
 const TOOL_HINTS = {
-  ytdlp: "yt-dlp nicht gefunden. Installieren: pip install -U yt-dlp",
-  deno: "deno nicht gefunden – YouTube-Downloads scheitern dann oft mit Fehler 403.\n" +
-        "Installieren: curl -fsSL https://deno.land/install.sh | sh",
+  ytdlp: "yt-dlp nicht gefunden – ohne geht nichts.",
+  deno: "deno nicht gefunden – YouTube-Downloads scheitern dann oft mit Fehler 403.",
 };
-async function loadTools() {
-  let t; try { t = await api("/api/tools"); } catch { return; }
-  $("tools").replaceChildren(...[["ytdlp", "yt-dlp"], ["deno", "deno"]].map(([key, name]) => {
-    const x = t[key], s = document.createElement("span");
-    s.id = "tool-" + key;
-    s.className = "tool " + (x.found ? "ok" : "miss");
-    s.textContent = x.found ? `${name} ${x.version || "(Version unbekannt)"}` : `${name} fehlt`;
-    s.title = x.found ? x.path : TOOL_HINTS[key];
-    return s;
+let toolsTimer, toolsStarted = false;  // toolsStarted: diese Seite hat eine Aufgabe gestartet
+async function loadTools(fresh = false) {
+  clearTimeout(toolsTimer);
+  let t; try { t = await api("/api/tools" + (fresh ? "?fresh=1" : "")); } catch { return; }
+  showTools(t);
+  const busy = t.task.state === "running";
+  if (busy || t.checking) toolsTimer = setTimeout(loadTools, busy ? 500 : 1500);
+}
+function showTools(t) {
+  const task = t.task, busy = task.state === "running";
+  $("tools").replaceChildren(...Object.entries(TOOL_NAMES).map(([key, name]) => {
+    const x = t[key], line = document.createElement("div"), label = document.createElement("span");
+    line.id = "tool-" + key;
+    line.className = "tool" + (x.found ? "" : " miss") + (x.update ? " upd" : "");
+    label.className = "name";
+    label.textContent = x.found ? `${name} ${x.version || "(Version unbekannt)"}` : `${name} fehlt`;
+    label.title = x.found ? x.path : TOOL_HINTS[key];
+    line.append(label);
+    if (busy && task.tool === key) {
+      const s = document.createElement("span"); s.className = "busy";
+      s.textContent = task.action === "update" ? "aktualisiere …"
+        : "installiere …" + (task.percent != null ? ` ${Math.round(task.percent)} %` : "");
+      line.append(s);
+    } else if (!x.found || x.update) {
+      if (x.update) {
+        const v = document.createElement("span"); v.className = "new";
+        v.textContent = "→ " + x.latest; v.title = "Neue Version verfügbar";
+        line.append(v);
+      }
+      const b = document.createElement("button");
+      b.className = "link"; b.id = `tool-${key}-btn`; b.disabled = busy;
+      b.textContent = x.found ? "Aktualisieren" : "Installieren";
+      b.title = x.found ? `${name} auf ${x.latest} aktualisieren`
+        : `${name} von GitHub laden und nach ${t.dir} installieren`;
+      b.onclick = () => runTool(key, x.found ? "update" : "install");
+      line.append(b);
+    }
+    return line;
   }));
+  if (toolsStarted && !busy) { toolsStarted = false; toolMsg(task.message, task.state === "error"); }
+}
+function toolMsg(msg, err = false) { $("toolmsg").className = err ? "err" : "mut"; $("toolmsg").textContent = msg || ""; }
+async function runTool(key, action) {
+  toolMsg("");
+  try { await api("/api/tools/run", {tool: key, action}); } catch (err) { return toolMsg(err.message, true); }
+  toolsStarted = true;
+  loadTools();
 }
 
 // ---------- Start ----------
 (async () => {
-  loadTools();
+  loadTools(true);
   await loadSettings();
   // Läuft noch ein Download (z.B. nach Neuladen der Seite)? Dann weiter anzeigen.
   try { const a = await api("/api/active"); if (a.job) watch(a.job); } catch {}

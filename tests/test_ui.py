@@ -79,13 +79,29 @@ class UI(unittest.TestCase):
         self.assertEqual(self.states(), [True] * 4)
 
     def test_1a_tools(self):
-        self.ff.go(self.s.base)
-        self.assertTrue(self.ff.wait("!!$('tool-deno')"), "Programme angezeigt")
-        self.assertEqual(self.text("tool-ytdlp"), "yt-dlp 2099.01.01")
-        self.assertEqual(self.text("tool-deno"), "deno fehlt")
-        self.assertTrue(self.ff.js("return $('tool-deno').classList.contains('miss')"))
-        self.assertIn("403", self.ff.js("return $('tool-deno').title"))
-        self.shot("ui-programme")
+        from helpers import ytgui
+        ytgui.latest["ytdlp"] = "2100.01.01"  # Update verfügbar
+        try:
+            self.ff.go(self.s.base)
+            self.assertTrue(self.ff.wait("!!$('tool-deno')"), "Programme angezeigt")
+            self.assertEqual(self.text("tool-ytdlp"), "yt-dlp 2099.01.01→ 2100.01.01Aktualisieren")
+            self.assertEqual(self.text("tool-deno"), "deno fehltInstallieren")
+            self.assertTrue(self.ff.js("return $('tool-deno').classList.contains('miss')"))
+            self.assertIn("403", self.ff.js("return $('tool-deno').firstChild.title"))
+            self.shot("ui-programme")
+
+            # Installieren: Meldung erscheint, danach steht die Version da
+            self.s.fake_release("3.0.0")
+            self.ff.js("$('tool-deno-btn').click()")
+            self.assertTrue(self.ff.wait("$('toolmsg').textContent === 'deno 3.0.0 installiert.'"))
+            self.assertEqual(self.text("tool-deno"), "deno 3.0.0")
+
+            # Aktualisieren
+            self.ff.js("$('tool-ytdlp-btn').click()")
+            self.assertTrue(self.ff.wait("$('toolmsg').textContent === 'yt-dlp 2099.01.01 aktualisiert.'"))
+            self.shot("ui-programme-fertig")
+        finally:
+            ytgui.latest.clear()
 
     def test_1b_sort(self):
         self.load_playlist()

@@ -17,8 +17,11 @@
       <h1>yt-dlp</h1>
       <p class="mut">Videos und Playlists herunterladen</p>
     </div>
-    <!-- Installierte Programme mit Version, kommt von /api/tools -->
-    <div class="tools" id="tools" aria-label="Installierte Programme"></div>
+    <!-- Installierte Programme: Version, Update, Installieren – kommt von /api/tools -->
+    <div class="tools" aria-label="Installierte Programme" aria-live="polite">
+      <div id="tools"></div>
+      <div id="toolmsg" class="mut"></div>
+    </div>
   </header>
 
   <section>

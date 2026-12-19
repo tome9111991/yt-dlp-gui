@@ -13,7 +13,8 @@ python3 ~/yt-dlp-gui/ytgui.py --no-browser # nur Server starten
 Beenden mit `Strg+C`.
 
 **Voraussetzungen:** Python 3.8+ (nur Standardbibliothek), yt-dlp (neuere Version mit `-t`-Presets),
-ffmpeg (für MP3/Konvertierung), aktueller Browser.
+deno (braucht yt-dlp für YouTube), ffmpeg (für MP3/Konvertierung), aktueller Browser.
+Fehlen yt-dlp oder deno, lassen sie sich oben rechts in der Oberfläche installieren.
 
 ## Aufbau
 
@@ -49,13 +50,21 @@ sichtbar, Änderungen an `ytgui.py` erst nach Neustart des Servers.
    nur neue Log-Zeilen. Ist der Server weg, erscheint ein Hinweis und es wird weiter versucht.
    Nach Neuladen der Seite holt sie sich einen laufenden Download über `/api/active` zurück.
 
+5. **Programme (oben rechts):** Zeigt, ob yt-dlp und deno da sind, und ihre Version. Beim Start
+   fragt der Server einmal bei GitHub die neuesten Versionen ab (`check_latest`); ist eine neuere da,
+   erscheint „Aktualisieren“ (`yt-dlp -U` bzw. `deno upgrade`). Fehlt ein Programm, lädt
+   „Installieren“ die fertige Datei aus dem offiziellen GitHub-Release, prüft die SHA-256-Prüfsumme
+   und legt sie nach `TOOLS_DIR` (Linux/macOS `~/.local/bin`, Windows `%LOCALAPPDATA%\yt-dlp-gui\bin`;
+   `main()` hängt den Ordner an den `PATH`). Währenddessen sind Laden und Download gesperrt und umgekehrt.
+
 ### API
 
 | Methode | Pfad              | Zweck                                         |
 |---------|-------------------|-----------------------------------------------|
 | GET     | `/`, `/<datei>`   | Dateien aus `static/`                         |
 | GET     | `/api/config`     | Standard-Zielordner                           |
-| GET     | `/api/tools`      | yt-dlp und deno: `{found, path, version}` je Programm (Anzeige oben rechts) |
+| GET     | `/api/tools`      | yt-dlp und deno je `{found, path, version, latest, update}`, dazu `checking`, `task`, `dir`; `?fresh=1` liest die Versionen neu |
+| POST    | `/api/tools/run`  | `{tool: ytdlp/deno, action: install/update}` → startet Installieren/Aktualisieren, Stand in `task` |
 | POST    | `/api/info`       | `{url, cookies}` → `{task}`, lädt Playlist-/Video-Infos im Hintergrund |
 | GET     | `/api/info?id=…`  | Stand `{state, title, page, item, total}`; fertig mit `result`, Fehler mit `error` |
 | POST    | `/api/info/cancel`| `{task}` → Laden abbrechen                    |
@@ -77,6 +86,7 @@ Abbrechen und Strg+C beenden yt-dlp samt ffmpeg. Es werden höchstens 20 Jobs un
 | Sonos-MP3-Einstellungen       | `SONOS_BUILTIN` in `ytgui.py` (Format wie yt-dlp-Config)  |
 | Weitere Formate               | `FORMATS` in `ytgui.py` **und** `<select id="format">` in `index.html` |
 | Standard-Zielordner           | `DEFAULT_DIR` in `ytgui.py`                               |
+| Installationsordner für Programme | `TOOLS_DIR` in `ytgui.py`                             |
 | Port                          | `PORT` in `ytgui.py`                                      |
 | Farben                        | CSS-Variablen in `:root` in `style.css`                   |
 
@@ -126,15 +136,17 @@ Alles nur mit der Python-Standardbibliothek; es wird nichts aus dem Internet gel
 
 | Datei                    | Was                                                           | Dauer |
 |--------------------------|---------------------------------------------------------------|-------|
-| `tests/test_ytgui.py`    | Reine Funktionen: `build_cmd`, `parse_line`, `parse_info_line`, `parse_version`, `job_status`, `list_dirs`, `new_dir_path` … | < 1 s |
-| `tests/test_server.py`   | HTTP-API, statische Dateien, Host/Origin-Schutz, Laden mit Fortschritt und Abbrechen, Download, Abbrechen (inkl. ffmpeg-Kindprozess), Aufräumen alter Jobs | ~4 s |
-| `tests/test_ui.py`       | Oberfläche in headless Firefox: Programmanzeige, Ladefortschritt, Filter/Häkchen, Sortieren, Ordnerauswahl, Download, Wiederaufnahme nach Neuladen, Abbrechen, Server weg | ~8 s, nur mit `YTGUI_UI=1` |
+| `tests/test_ytgui.py`    | Reine Funktionen: `build_cmd`, `parse_line`, `parse_info_line`, `parse_version`, `is_newer`, `asset_name`, `sha_from_sums`, `job_status`, `list_dirs`, `new_dir_path` … | < 1 s |
+| `tests/test_server.py`   | HTTP-API, Programme installieren/aktualisieren, statische Dateien, Host/Origin-Schutz, Laden mit Fortschritt und Abbrechen, Download, Abbrechen (inkl. ffmpeg-Kindprozess), Aufräumen alter Jobs | ~4 s |
+| `tests/test_ui.py`       | Oberfläche in headless Firefox: Programmanzeige mit Installieren/Aktualisieren, Ladefortschritt, Filter/Häkchen, Sortieren, Ordnerauswahl, Download, Wiederaufnahme nach Neuladen, Abbrechen, Server weg | ~8 s, nur mit `YTGUI_UI=1` |
 
 Hilfsdateien:
 - `tests/fake_yt_dlp.py`: ersetzt yt-dlp in den Tests. Gibt eine Test-Playlist bzw. typische
   Download-Ausgabe aus (mit `-v` auch das Lade-Protokoll); Verhalten per `FAKE_YTDLP=fast|slow|error`.
 - `tests/helpers.py`: startet den Server im Testprozess auf freiem Port, mit Fake-yt-dlp und
-  temporärem Zielordner (`~/Downloads` wird nie angefasst).
+  temporärem Zielordner (`~/Downloads` wird nie angefasst). Auch Installationsordner und „GitHub“
+  liegen im temporären Ordner (`fake_release` legt ein deno-Release als `file://` an), es wird
+  also nichts aus dem Internet geladen und `~/.local/bin` nie angefasst.
 - `tests/marionette.py`: steuert Firefox über dessen eingebaute Fernsteuerung (kein Selenium nötig).
 
 Screenshots der Browser-Tests: `YTGUI_SHOTS=/ordner YTGUI_UI=1 python3 -m unittest discover -s tests`.
@@ -148,3 +160,7 @@ Tipp: Einen behobenen Bug kurz wieder einbauen und prüfen, dass ein Test fehlsc
 - Es läuft immer nur ein Download gleichzeitig pro Browserfenster.
 - Fortschritt wird pro Datei angezeigt, nicht für die ganze Playlist (dafür „Video x von y“).
 - Jobs liegen nur im Speicher: Nach einem Neustart des Servers sind sie weg.
+- Windows: Installieren/Aktualisieren und Pfade dafür sind vorbereitet, die GUI als Ganzes ist
+  dort aber noch nicht getestet (z.B. Ordnerauswahl mit Laufwerken, Strg+C).
+- „Aktualisieren“ für yt-dlp klappt nur bei der eigenständigen Programmdatei; bei einer
+  pip-Installation meldet yt-dlp, dass man pip benutzen soll (wird so angezeigt).

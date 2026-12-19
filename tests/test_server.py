@@ -4,6 +4,7 @@ Läuft mit Fake-yt-dlp (tests/fake_yt_dlp.py), lädt nichts aus dem Internet.
 """
 import http.client
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -86,17 +87,6 @@ class Info(ServerTest):
         code, r = self.s.request("/api/config")
         self.assertEqual((code, r["default_dir"]), (200, ytgui.DEFAULT_DIR))
 
-    def test_tools(self):
-        code, r = self.s.request("/api/tools")
-        self.assertEqual(code, 200)
-        self.assertEqual(r["ytdlp"], {"found": True, "path": ytgui.YTDLP, "version": "2099.01.01"})
-        self.assertEqual(r["deno"], {"found": False, "path": "", "version": ""})
-        old, ytgui.DENO = ytgui.DENO, ytgui.YTDLP  # irgendein vorhandenes Programm
-        try:
-            self.assertTrue(self.s.request("/api/tools")[1]["deno"]["found"])
-        finally:
-            ytgui.DENO = old
-
     def test_playlist(self):
         code, st = self.s.load("https://example.com/pl")
         self.assertEqual((code, st["state"]), (200, "done"))
@@ -161,6 +151,103 @@ class Info(ServerTest):
     def test_empty_url(self):
         code, r = self.s.request("/api/info", {"url": "  "})
         self.assertEqual((code, r["error"]), (400, "Bitte einen Link eingeben."))
+
+
+class Tools(ServerTest):
+    def setUp(self):
+        ytgui.latest.clear()
+        ytgui.tool_cache.clear()
+        (ytgui.TOOLS_DIR / "deno").unlink(missing_ok=True)
+        shutil.rmtree(Path(self.s.tmp.name) / "github", ignore_errors=True)  # kein Release da
+
+    def test_status(self):
+        code, r = self.s.request("/api/tools")
+        self.assertEqual(code, 200)
+        self.assertEqual(r["ytdlp"], {"found": True, "path": ytgui.YTDLP, "version": "2099.01.01",
+                                      "latest": "", "update": False})
+        self.assertFalse(r["deno"]["found"])
+        self.assertEqual((r["task"]["state"], r["dir"]), ("idle", str(ytgui.TOOLS_DIR)))
+
+    def test_update_available(self):
+        ytgui.latest.update(ytdlp="2100.01.01", deno="9.0.0")
+        r = self.s.request("/api/tools")[1]
+        self.assertEqual((r["ytdlp"]["latest"], r["ytdlp"]["update"]), ("2100.01.01", True))
+        self.assertFalse(r["deno"]["update"], "fehlt → Installieren statt Aktualisieren")
+        ytgui.latest["ytdlp"] = "2099.01.01"
+        self.assertFalse(self.s.request("/api/tools")[1]["ytdlp"]["update"])
+
+    def test_install_deno(self):
+        self.s.fake_release("3.0.0")
+        code, _ = self.s.request("/api/tools/run", {"tool": "deno", "action": "install"})
+        self.assertEqual(code, 200)
+        st = self.s.wait_tool()
+        self.assertEqual((st["task"]["state"], st["task"]["message"]), ("done", "deno 3.0.0 installiert."))
+        self.assertEqual((st["deno"]["found"], st["deno"]["version"]), (True, "3.0.0"))
+        self.assertFalse((ytgui.TOOLS_DIR / "deno.part").exists())
+
+    def test_install_bad_checksum_installs_nothing(self):
+        self.s.fake_release(bad_sum=True)
+        self.s.request("/api/tools/run", {"tool": "deno", "action": "install"})
+        st = self.s.wait_tool()
+        self.assertEqual(st["task"]["state"], "error")
+        self.assertIn("Prüfsumme", st["task"]["message"])
+        self.assertFalse((ytgui.TOOLS_DIR / "deno").exists())
+
+    def test_install_offline(self):
+        self.s.request("/api/tools/run", {"tool": "deno", "action": "install"})  # kein Release da
+        st = self.s.wait_tool()
+        self.assertEqual(st["task"]["state"], "error")
+        self.assertTrue(st["task"]["message"].startswith("deno: "))
+
+    def test_update_yt_dlp(self):
+        args = Path(self.s.tmp.name) / "args.json"
+        with FakeEnv(FAKE_ARGS=str(args)):
+            self.s.request("/api/tools/run", {"tool": "ytdlp", "action": "update"})
+            st = self.s.wait_tool()
+        self.assertEqual(st["task"]["message"], "yt-dlp 2099.01.01 aktualisiert.")
+        self.assertEqual(json.loads(args.read_text()), ["-U"])
+
+    def test_update_error_is_shown(self):
+        with FakeEnv(FAKE_YTDLP="error"):
+            self.s.request("/api/tools/run", {"tool": "ytdlp", "action": "update"})
+            st = self.s.wait_tool()
+        self.assertEqual(st["task"]["state"], "error")
+        self.assertIn("pip", st["task"]["message"])
+
+    def test_invalid_requests_rejected(self):
+        for body in ({"tool": "rm", "action": "install"}, {"tool": "deno", "action": "kaputt"}, {}):
+            with self.subTest(body=body):
+                self.assertEqual(self.s.request("/api/tools/run", body)[0], 400)
+        code, _ = self.s.request("/api/tools/run", {"tool": "deno", "action": "install"},
+                                 {"Origin": "http://evil.example"})
+        self.assertEqual(code, 403)
+
+    def test_no_install_during_download_and_no_download_during_install(self):
+        with FakeEnv(FAKE_YTDLP="slow", FAKE_CHILD=str(Path(self.s.tmp.name) / "child.pid")):
+            jid = self.s.start()
+            code, r = self.s.request("/api/tools/run", {"tool": "ytdlp", "action": "update"})
+            self.assertEqual(code, 400)
+            self.assertIn("warten", r["error"])
+            self.s.request("/api/cancel", {"job": jid})
+            self.s.wait(jid)
+        ytgui.tool_task["state"] = "running"
+        try:
+            code, r = self.s.request("/api/info", {"url": "https://example.com/pl"})
+            self.assertEqual(code, 400)
+            self.assertIn("installiert oder aktualisiert", r["error"])
+        finally:
+            ytgui.tool_task["state"] = "idle"
+
+    def test_missing_yt_dlp(self):
+        old, ytgui.YTDLP = ytgui.YTDLP, str(ytgui.TOOLS_DIR / "yt-dlp")
+        try:
+            r = self.s.request("/api/tools?fresh=1")[1]
+            self.assertFalse(r["ytdlp"]["found"])
+            code, r = self.s.request("/api/info", {"url": "https://example.com/pl"})
+            self.assertEqual(code, 400)
+            self.assertIn("Installieren", r["error"])
+        finally:
+            ytgui.YTDLP = old
 
 
 class Dirs(ServerTest):
