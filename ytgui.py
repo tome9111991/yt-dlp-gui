@@ -373,11 +373,21 @@ def main():
         sys.exit("yt-dlp nicht gefunden. Installieren mit: pip install -U yt-dlp")
     if not (STATIC_DIR / "index.html").is_file():
         sys.exit(f"Frontend fehlt: {STATIC_DIR}/index.html nicht gefunden.")
+    # Strg+C ausdrücklich aktivieren: Beim Start per Doppelklick ("Im Terminal ausführen")
+    # erbt Python u.U. ein ignoriertes SIGINT und reagiert sonst gar nicht auf Strg+C.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    # Terminalfenster schließen (SIGHUP) oder kill (SIGTERM) wie Strg+C behandeln,
+    # damit laufende Downloads ebenfalls beendet werden.
+    for sig in ("SIGHUP", "SIGTERM"):
+        if hasattr(signal, sig):
+            signal.signal(getattr(signal, sig), signal.default_int_handler)
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     url = f"http://{HOST}:{PORT}"
     print(f"yt-dlp GUI läuft auf {url}  (Beenden mit Strg+C)")
     if "--no-browser" not in sys.argv:
-        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+        t = threading.Timer(0.6, lambda: webbrowser.open(url))
+        t.daemon = True  # Browserstart soll das Beenden nicht aufhalten
+        t.start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
