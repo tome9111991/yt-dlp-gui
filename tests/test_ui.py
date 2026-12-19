@@ -166,6 +166,14 @@ class UI(unittest.TestCase):
         finally:
             shutil.rmtree(out, ignore_errors=True)
 
+    def test_2a_download_error(self):
+        # Fehler beim Starten steht unter der Taste (kein alert), Taste ist danach wieder frei
+        self.load_playlist()
+        self.ff.js("info.url = ''; $('go').click()")
+        self.assertTrue(self.ff.wait("$('gomsg').textContent === 'Kein Link.'"))
+        self.assertTrue(self.ff.js("return $('gomsg').classList.contains('err') && !$('go').disabled"))
+        self.shot("ui-startfehler")
+
     def test_2b_folder_picker(self):
         self.load_playlist()
         base = tempfile.mkdtemp(prefix="ytgui-dirs-")
@@ -237,6 +245,10 @@ class UI(unittest.TestCase):
             try:
                 self.assertTrue(self.ff.wait("$('pstate').textContent.includes('Keine Verbindung')"),
                                 "Hinweis statt Einfrieren")
+                # Programme oben rechts: ebenfalls Hinweis statt still aufzugeben
+                self.ff.js("loadTools()")
+                self.assertTrue(self.ff.wait("$('toolmsg').textContent.includes('Keine Verbindung')"),
+                                "Programme: Hinweis statt Aufgeben")
                 self.shot("ui-offline")
             finally:
                 type(self).s = Server()  # für tearDownClass

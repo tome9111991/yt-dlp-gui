@@ -67,22 +67,27 @@ select { appearance:none; padding-right:34px; cursor:pointer;
 input[type=checkbox] { accent-color:var(--acc); width:16px; height:16px; margin:0; cursor:pointer; }
 .chk { display:flex; gap:9px; align-items:center; font-size:14.5px; cursor:pointer; user-select:none; }
 
+.pathbar { display:flex; gap:10px; }
+.pathbar input { flex:1; min-width:0; }
+
+/* ---------- Fortschrittsbalken (Laden und Download) ---------- */
+.bar { height:4px; background:var(--line); border-radius:2px; overflow:hidden; }
+.bar > div { height:100%; width:0; background:var(--acc); transition:width .3s, background .3s; }
+/* Gesamtzahl noch unbekannt: wandernder Balken statt Prozent */
+.bar.indet > div { width:30% !important; animation:indet 1.3s ease-in-out infinite; }
+@keyframes indet { from { transform:translateX(-100%); } to { transform:translateX(335%); } }
+
+/* ---------- Laden: Link-Feld, Ladefortschritt ---------- */
 .urlbar { display:flex; gap:10px; }
 #url { flex:1; min-width:0; font-size:16px; padding:12px 14px; }
 #loadmsg { margin-top:10px; }
-/* Ladefortschritt unter dem Link-Feld */
+#loadmsg:empty { display:none; }
 #loadprog { margin-top:14px; }
 .lhead { display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin-bottom:8px; font-size:14px; }
 #lstate { font-variant-numeric:tabular-nums; }
 #ltime { font-variant-numeric:tabular-nums; margin-right:14px; }
 #ltitle { margin-top:8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #ltitle:empty { display:none; }
-/* Gesamtzahl noch unbekannt: wandernder Balken statt Prozent */
-.bar.indet > div { width:30% !important; animation:indet 1.3s ease-in-out infinite; }
-@keyframes indet { from { transform:translateX(-100%); } to { transform:translateX(335%); } }
-#loadmsg:empty { display:none; }
-.pathbar { display:flex; gap:10px; }
-.pathbar input { flex:1; min-width:0; }
 
 /* ---------- Tasten ---------- */
 button { font:inherit; font-size:14.5px; cursor:pointer; border-radius:8px; color:var(--fg); }
@@ -96,6 +101,9 @@ button.sec:hover:not(:disabled) { background:var(--hover); border-color:var(--mu
 /* Auswahl-Aktionen als schlichte Textlinks */
 button.link { padding:2px 0; background:none; border:0; color:var(--mut); font-size:13.5px; }
 button.link:hover { color:var(--fg); text-decoration:underline; text-underline-offset:3px; }
+
+#gomsg { margin-top:10px; }
+#gomsg:empty { display:none; }
 
 details summary { cursor:pointer; color:var(--mut); font-size:13.5px; margin-top:18px; width:max-content; }
 details summary:hover { color:var(--fg); }
@@ -157,8 +165,6 @@ dialog::backdrop { background:rgb(0 0 0 / .35); }
 
 /* ---------- Fortschritt ---------- */
 #pstate { font-size:16px; font-weight:600; }
-.bar { height:4px; background:var(--line); border-radius:2px; overflow:hidden; }
-.bar > div { height:100%; width:0; background:var(--acc); transition:width .3s, background .3s; }
 #progcard[data-state=done] .bar > div { background:var(--fg); }
 #progcard[data-state=error] .bar > div, #progcard[data-state=cancelled] .bar > div { background:var(--err); }
 .status { margin-top:12px; justify-content:space-between; align-items:center; flex-wrap:nowrap; }
