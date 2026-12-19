@@ -17,6 +17,11 @@ class BuildCmd(unittest.TestCase):
         self.assertEqual(cmd[-2:], ["--", "https://x/v"])
         self.assertEqual(cmd[cmd.index("-P") + 1], "/tmp/o")
 
+    def test_output_is_utf8(self):
+        # yt-dlp.exe schreibt in eine Pipe sonst in der Windows-Codepage → Umlaute kaputt
+        cmd = download.build_cmd({"url": "u"})
+        self.assertEqual(cmd[cmd.index("--encoding") + 1], "utf-8")
+
     def test_playlist_indices_sorted_and_unique(self):
         cmd = download.build_cmd({"url": "u", "format": "video_720", "playlist": True,
                                "indices": [3, 1, "2", 3]})

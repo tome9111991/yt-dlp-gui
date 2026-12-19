@@ -36,11 +36,13 @@ def busy() -> bool:
 
 def stop_proc(proc: subprocess.Popen):
     """Beendet yt-dlp samt Unterprozessen (z.B. ffmpeg)."""
+    if os.name == "nt":
+        # yt-dlp.exe startet sich selbst noch einmal als Kindprozess (dazu ggf. ffmpeg);
+        # terminate() träfe nur den äußeren Prozess → ganzen Prozessbaum beenden
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+        return
     try:
-        if hasattr(os, "killpg"):
-            os.killpg(proc.pid, signal.SIGTERM)
-        else:
-            proc.terminate()
+        os.killpg(proc.pid, signal.SIGTERM)
     except (ProcessLookupError, PermissionError):
         pass
 

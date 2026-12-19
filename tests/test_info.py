@@ -10,6 +10,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from backend import info  # noqa: E402
 
 
+class InfoCmd(unittest.TestCase):
+    def test_output_is_utf8_and_url_after_double_dash(self):
+        cmd = info.info_cmd("https://x/v", "")
+        self.assertEqual(cmd[cmd.index("--encoding") + 1], "utf-8")
+        self.assertEqual(cmd[-2:], ["--", "https://x/v"])
+
+
 class ParseInfoLine(unittest.TestCase):
     """Zeilen wie von echtem `yt-dlp --flat-playlist -J -v` (Stand 2026.12)."""
 

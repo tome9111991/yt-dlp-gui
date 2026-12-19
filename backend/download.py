@@ -28,7 +28,8 @@ def build_cmd(o: dict) -> list:
     fmt = sonos_args() if key == "sonos" else config.FORMATS[key]
     outdir = output_dir(o)
 
-    cmd = [config.YTDLP, "--newline", "--color", "never", "-i",
+    # --encoding utf-8: unter Windows schreibt yt-dlp in eine Pipe sonst in der Codepage (Umlaute kaputt)
+    cmd = [config.YTDLP, "--newline", "--color", "never", "--encoding", "utf-8", "-i",
            "--progress-template", "download:[prog]%(progress._percent_str)s",
            "-P", str(outdir)]
     cmd += fmt
@@ -92,7 +93,7 @@ def run_job(job: dict, cmd: list):
     try:
         # Eigene Prozessgruppe, damit Abbrechen auch ffmpeg erwischt
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, bufsize=1, errors="replace",
+                                text=True, bufsize=1, encoding="utf-8", errors="replace",
                                 start_new_session=hasattr(os, "killpg"))
     except Exception as e:  # noqa: BLE001
         job.update(state="error", message=str(e))

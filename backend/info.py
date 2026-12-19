@@ -17,8 +17,9 @@ ITEMS_RE = re.compile(r": Downloading (\d+) items")
 
 def info_cmd(url: str, cookies: str) -> list:
     """yt-dlp-Befehl zum Laden der Infos. -J schreibt das JSON nach stdout; -v schickt
-    trotzdem das Protokoll nach stderr, daraus liest parse_info_line den Fortschritt."""
-    cmd = [config.YTDLP, "--flat-playlist", "-J", "-v", "--no-warnings"]
+    trotzdem das Protokoll nach stderr, daraus liest parse_info_line den Fortschritt.
+    --encoding utf-8: unter Windows schreibt yt-dlp in eine Pipe sonst in der Codepage."""
+    cmd = [config.YTDLP, "--flat-playlist", "-J", "-v", "--no-warnings", "--encoding", "utf-8"]
     if cookies:
         cmd += ["--cookies-from-browser", cookies]
     return cmd + ["--", url]
@@ -79,7 +80,7 @@ def run_info(task: dict, cmd: list):
     """Lädt die Infos im Hintergrund; Fortschritt und Ergebnis landen in `task`."""
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, bufsize=1, errors="replace",
+                                text=True, bufsize=1, encoding="utf-8", errors="replace",
                                 start_new_session=hasattr(os, "killpg"))
     except Exception as e:  # noqa: BLE001
         task.update(state="error", error=str(e))
