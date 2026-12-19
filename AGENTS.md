@@ -9,7 +9,7 @@ Ausführliche Doku, API und Richtlinien: `README.md`. Diese Datei ist die Kurzfa
 ytgui.py             nur Start: PATH, Signale, Server hochfahren, Browser öffnen
 backend/config.py    Einstellungen (Port, Ordner, Programmpfade, FORMATS, SONOS_BUILTIN)
 backend/tasks.py     gemeinsame Ablage der Hintergrundaufgaben, Prozesse abbrechen
-backend/tools.py     yt-dlp/deno prüfen, installieren, aktualisieren
+backend/tools.py     yt-dlp/deno/ffmpeg prüfen, installieren, aktualisieren
 backend/info.py      Infos zu Link/Playlist laden (mit Fortschritt)
 backend/download.py  yt-dlp-Befehl bauen, Download ausführen, Ausgabe auswerten
 backend/folders.py   Zielordner, Ordnerauswahl, neuen Ordner anlegen

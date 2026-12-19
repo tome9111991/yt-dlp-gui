@@ -10,12 +10,14 @@ from pathlib import Path
 HOST, PORT = "127.0.0.1", 8765
 EXE = ".exe" if os.name == "nt" else ""
 # Hierhin installiert die GUI fehlende Programme (Linux/macOS wie üblich ~/.local/bin).
-# main() hängt den Ordner an den PATH an, damit yt-dlp ein dort installiertes deno findet.
+# main() hängt den Ordner an den PATH an, damit yt-dlp dort installiertes deno/ffmpeg findet.
 TOOLS_DIR = (Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "yt-dlp-gui" / "bin"
              if os.name == "nt" else Path.home() / ".local" / "bin")
 YTDLP = shutil.which("yt-dlp") or str(TOOLS_DIR / ("yt-dlp" + EXE))
 # JS-Laufzeit, die yt-dlp für YouTube braucht; gesucht wie von yt-dlp selbst (über PATH)
 DENO = "deno"
+# Für MP3/Sonos, Cover, Zusammenfügen von Bild und Ton; yt-dlp braucht auch ffprobe (liegt daneben)
+FFMPEG = "ffmpeg"
 DEFAULT_DIR = str(Path.home() / "Downloads" / "yt-dlp")
 # Frontend (HTML/CSS/JS) liegt in static/ im Projektordner
 STATIC_DIR = (Path(__file__).parent.parent / "static").resolve()

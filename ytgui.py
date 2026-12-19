@@ -6,7 +6,7 @@ Dann im Browser: http://127.0.0.1:8765  (öffnet sich automatisch)
 Beenden: Strg+C im Terminal.
 
 Läuft nur lokal (127.0.0.1), braucht nur Python 3 und yt-dlp (+ ffmpeg für MP3, deno für YouTube).
-Fehlen yt-dlp oder deno, kann die Oberfläche sie installieren (und später aktualisieren).
+Fehlen yt-dlp, deno oder ffmpeg, kann die Oberfläche sie installieren (yt-dlp/deno auch aktualisieren).
 
 Aufbau:
   ytgui.py           Start: Server hochfahren, Browser öffnen, sauber beenden
@@ -28,7 +28,7 @@ from backend.server import Handler
 
 
 def main():
-    # Von der GUI installierte Programme sollen gefunden werden (auch von yt-dlp selbst: deno)
+    # Von der GUI installierte Programme sollen gefunden werden (auch von yt-dlp selbst: deno, ffmpeg)
     path = os.environ.get("PATH", "")
     if str(config.TOOLS_DIR) not in path.split(os.pathsep):
         os.environ["PATH"] = path + os.pathsep + str(config.TOOLS_DIR) if path else str(config.TOOLS_DIR)

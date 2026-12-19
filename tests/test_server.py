@@ -4,6 +4,7 @@ Läuft mit Fake-yt-dlp (tests/fake_yt_dlp.py), lädt nichts aus dem Internet.
 """
 import http.client
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -157,7 +158,8 @@ class Tools(ServerTest):
     def setUp(self):
         tools.latest.clear()
         tools.tool_cache.clear()
-        (config.TOOLS_DIR / "deno").unlink(missing_ok=True)
+        for name in ("deno", "ffmpeg", "ffprobe"):
+            (config.TOOLS_DIR / (name + config.EXE)).unlink(missing_ok=True)
         shutil.rmtree(Path(self.s.tmp.name) / "github", ignore_errors=True)  # kein Release da
 
     def test_status(self):
@@ -166,6 +168,7 @@ class Tools(ServerTest):
         self.assertEqual(r["ytdlp"], {"found": True, "path": config.YTDLP, "version": "2099.01.01",
                                       "latest": "", "update": False})
         self.assertFalse(r["deno"]["found"])
+        self.assertFalse(r["ffmpeg"]["found"])
         self.assertEqual((r["task"]["state"], r["dir"]), ("idle", str(config.TOOLS_DIR)))
 
     def test_update_available(self):
@@ -183,15 +186,27 @@ class Tools(ServerTest):
         st = self.s.wait_tool()
         self.assertEqual((st["task"]["state"], st["task"]["message"]), ("done", "deno 3.0.0 installiert."))
         self.assertEqual((st["deno"]["found"], st["deno"]["version"]), (True, "3.0.0"))
-        self.assertFalse((config.TOOLS_DIR / "deno.part").exists())
+        self.assertEqual(os.listdir(config.TOOLS_DIR), ["deno" + config.EXE], "keine .part/.download-Reste")
+
+    def test_install_ffmpeg_with_ffprobe(self):
+        self.s.fake_release("7.1.1", key="ffmpeg")
+        code, _ = self.s.request("/api/tools/run", {"tool": "ffmpeg", "action": "install"})
+        self.assertEqual(code, 200)
+        st = self.s.wait_tool()
+        self.assertEqual((st["task"]["state"], st["task"]["message"]), ("done", "ffmpeg 7.1.1 installiert."))
+        self.assertEqual((st["ffmpeg"]["found"], st["ffmpeg"]["version"]), (True, "7.1.1"))
+        # nur die beiden Programme, ohne Unterordner aus dem Archiv und ohne Reste
+        self.assertEqual(sorted(os.listdir(config.TOOLS_DIR)), ["ffmpeg" + config.EXE, "ffprobe" + config.EXE])
 
     def test_install_bad_checksum_installs_nothing(self):
-        self.s.fake_release(bad_sum=True)
-        self.s.request("/api/tools/run", {"tool": "deno", "action": "install"})
-        st = self.s.wait_tool()
-        self.assertEqual(st["task"]["state"], "error")
-        self.assertIn("Prüfsumme", st["task"]["message"])
-        self.assertFalse((config.TOOLS_DIR / "deno").exists())
+        for key in ("deno", "ffmpeg"):
+            with self.subTest(key=key):
+                self.s.fake_release(bad_sum=True, key=key)
+                self.s.request("/api/tools/run", {"tool": key, "action": "install"})
+                st = self.s.wait_tool()
+                self.assertEqual(st["task"]["state"], "error")
+                self.assertIn("Prüfsumme", st["task"]["message"])
+                self.assertEqual(os.listdir(config.TOOLS_DIR), [])
 
     def test_install_offline(self):
         self.s.request("/api/tools/run", {"tool": "deno", "action": "install"})  # kein Release da
@@ -215,7 +230,8 @@ class Tools(ServerTest):
         self.assertIn("pip", st["task"]["message"])
 
     def test_invalid_requests_rejected(self):
-        for body in ({"tool": "rm", "action": "install"}, {"tool": "deno", "action": "kaputt"}, {}):
+        for body in ({"tool": "rm", "action": "install"}, {"tool": "deno", "action": "kaputt"},
+                     {"tool": "ffmpeg", "action": "update"}, {}):
             with self.subTest(body=body):
                 self.assertEqual(self.s.request("/api/tools/run", body)[0], 400)
         code, _ = self.s.request("/api/tools/run", {"tool": "deno", "action": "install"},

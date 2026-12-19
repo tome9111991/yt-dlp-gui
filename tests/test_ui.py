@@ -88,6 +88,8 @@ class UI(unittest.TestCase):
             self.assertEqual(self.text("tool-deno"), "deno fehltInstallieren")
             self.assertTrue(self.ff.js("return $('tool-deno').classList.contains('miss')"))
             self.assertIn("403", self.ff.js("return $('tool-deno').firstChild.title"))
+            self.assertEqual(self.text("tool-ffmpeg"), "ffmpeg fehltInstallieren")
+            self.assertIn("MP3", self.ff.js("return $('tool-ffmpeg').firstChild.title"))
             self.shot("ui-programme")
 
             # Installieren: Meldung erscheint, danach steht die Version da
@@ -95,6 +97,10 @@ class UI(unittest.TestCase):
             self.ff.js("$('tool-deno-btn').click()")
             self.assertTrue(self.ff.wait("$('toolmsg').textContent === 'deno 3.0.0 installiert.'"))
             self.assertEqual(self.text("tool-deno"), "deno 3.0.0")
+            self.s.fake_release("7.1.1", key="ffmpeg")
+            self.ff.js("$('tool-ffmpeg-btn').click()")
+            self.assertTrue(self.ff.wait("$('toolmsg').textContent === 'ffmpeg 7.1.1 installiert.'"))
+            self.assertEqual(self.text("tool-ffmpeg"), "ffmpeg 7.1.1")
 
             # Aktualisieren
             self.ff.js("$('tool-ytdlp-btn').click()")

@@ -364,10 +364,11 @@ $("dirok").onclick = () => {
 // ---------- Programme (oben rechts): Version, Update, Installieren ----------
 // Neueste Versionen holt der Server einmal beim Start; solange er sucht (checking) oder
 // gerade installiert/aktualisiert, wird nachgefragt.
-const TOOL_NAMES = {ytdlp: "yt-dlp", deno: "deno"};
+const TOOL_NAMES = {ytdlp: "yt-dlp", deno: "deno", ffmpeg: "ffmpeg"};
 const TOOL_HINTS = {
   ytdlp: "yt-dlp nicht gefunden – ohne geht nichts.",
   deno: "deno nicht gefunden – YouTube-Downloads scheitern dann oft mit Fehler 403.",
+  ffmpeg: "ffmpeg nicht gefunden – Sonos, MP3, Cover und Videos mit Bild und Ton gehen dann nicht.",
 };
 let toolsTimer, toolsStarted = false;  // toolsStarted: diese Seite hat eine Aufgabe gestartet
 let toolsLost = false;                 // Server war zuletzt nicht erreichbar (Hinweis steht da)

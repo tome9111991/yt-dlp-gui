@@ -14,7 +14,8 @@ Beenden mit `Strg+C`.
 
 **Voraussetzungen:** Python 3.8+ (nur Standardbibliothek), yt-dlp (neuere Version mit `-t`-Presets),
 deno (braucht yt-dlp für YouTube), ffmpeg (für MP3/Konvertierung), aktueller Browser.
-Fehlen yt-dlp oder deno, lassen sie sich oben rechts in der Oberfläche installieren.
+Fehlen yt-dlp, deno oder ffmpeg, lassen sie sich oben rechts in der Oberfläche installieren
+(ffmpeg nur unter Windows und Linux; unter macOS z.B. `brew install ffmpeg`).
 
 ## Aufbau
 
@@ -22,7 +23,7 @@ Fehlen yt-dlp oder deno, lassen sie sich oben rechts in der Oberfläche installi
 ytgui.py            Start: Server hochfahren, Browser öffnen, bei Strg+C Downloads beenden
 backend/config.py   Einstellungen: Port, Ordner, Programmpfade, Formate, Sonos-Optionen
 backend/tasks.py    Ablage der Hintergrundaufgaben (Downloads, Laden), Prozesse abbrechen
-backend/tools.py    yt-dlp und deno: prüfen, installieren, aktualisieren
+backend/tools.py    yt-dlp, deno und ffmpeg: prüfen, installieren, aktualisieren
 backend/info.py     Infos zu Link/Playlist laden (mit Fortschritt)
 backend/download.py Download: yt-dlp-Befehl bauen, ausführen, Ausgabe auswerten
 backend/folders.py  Ordnerauswahl: Unterordner auflisten, neuen Ordner anlegen
@@ -62,12 +63,14 @@ damit Änderungen zur Laufzeit überall ankommen – die Tests setzen z.B. `conf
    nur neue Log-Zeilen. Ist der Server weg, erscheint ein Hinweis und es wird weiter versucht.
    Nach Neuladen der Seite holt sie sich einen laufenden Download über `/api/active` zurück.
 
-5. **Programme (oben rechts):** Zeigt, ob yt-dlp und deno da sind, und ihre Version. Beim Start
-   fragt der Server einmal bei GitHub die neuesten Versionen ab (`check_latest`); ist eine neuere da,
-   erscheint „Aktualisieren“ (`yt-dlp -U` bzw. `deno upgrade`). Fehlt ein Programm, lädt
-   „Installieren“ die fertige Datei aus dem offiziellen GitHub-Release, prüft die SHA-256-Prüfsumme
+5. **Programme (oben rechts):** Zeigt, ob yt-dlp, deno und ffmpeg da sind, und ihre Version. Beim Start
+   fragt der Server einmal bei GitHub die neuesten Versionen von yt-dlp und deno ab (`check_latest`);
+   ist eine neuere da, erscheint „Aktualisieren“ (`yt-dlp -U` bzw. `deno upgrade`). Fehlt ein Programm,
+   lädt „Installieren“ die fertige Datei aus dem offiziellen GitHub-Release, prüft die SHA-256-Prüfsumme
    und legt sie nach `TOOLS_DIR` (Linux/macOS `~/.local/bin`, Windows `%LOCALAPPDATA%\yt-dlp-gui\bin`;
-   `main()` hängt den Ordner an den `PATH`). Währenddessen sind Laden und Download gesperrt und umgekehrt.
+   `main()` hängt den Ordner an den `PATH`). ffmpeg kommt aus den täglichen Builds des yt-dlp-Projekts
+   (`yt-dlp/FFmpeg-Builds`, Windows zip bzw. Linux tar.xz, jeweils mit `ffprobe`); es hat kein
+   Aktualisieren, die Version ist das Build-Datum. Währenddessen sind Laden und Download gesperrt und umgekehrt.
 
 ### API
 
@@ -75,8 +78,8 @@ damit Änderungen zur Laufzeit überall ankommen – die Tests setzen z.B. `conf
 |---------|-------------------|-----------------------------------------------|
 | GET     | `/`, `/<datei>`   | Dateien aus `static/`                         |
 | GET     | `/api/config`     | Standard-Zielordner                           |
-| GET     | `/api/tools`      | yt-dlp und deno je `{found, path, version, latest, update}`, dazu `checking`, `task`, `dir`; `?fresh=1` liest die Versionen neu |
-| POST    | `/api/tools/run`  | `{tool: ytdlp/deno, action: install/update}` → startet Installieren/Aktualisieren, Stand in `task` |
+| GET     | `/api/tools`      | `ytdlp`, `deno`, `ffmpeg` je `{found, path, version, latest, update}`, dazu `checking`, `task`, `dir`; `?fresh=1` liest die Versionen neu |
+| POST    | `/api/tools/run`  | `{tool: ytdlp/deno/ffmpeg, action: install/update}` → startet Installieren/Aktualisieren (ffmpeg nur install), Stand in `task` |
 | POST    | `/api/info`       | `{url, cookies}` → `{task}`, lädt Playlist-/Video-Infos im Hintergrund |
 | GET     | `/api/info?id=…`  | Stand `{state, title, page, item, total}`; fertig mit `result`, Fehler mit `error` |
 | POST    | `/api/info/cancel`| `{task}` → Laden abbrechen                    |
@@ -159,7 +162,7 @@ Hilfsdateien:
   Download-Ausgabe aus (mit `-v` auch das Lade-Protokoll); Verhalten per `FAKE_YTDLP=fast|slow|error`.
 - `tests/helpers.py`: startet den Server im Testprozess auf freiem Port, mit Fake-yt-dlp und
   temporärem Zielordner (`~/Downloads` wird nie angefasst). Auch Installationsordner und „GitHub“
-  liegen im temporären Ordner (`fake_release` legt ein deno-Release als `file://` an), es wird
+  liegen im temporären Ordner (`fake_release` legt ein deno- bzw. ffmpeg-Release als `file://` an), es wird
   also nichts aus dem Internet geladen und `~/.local/bin` nie angefasst.
 - `tests/marionette.py`: steuert Firefox über dessen eingebaute Fernsteuerung (kein Selenium nötig).
 

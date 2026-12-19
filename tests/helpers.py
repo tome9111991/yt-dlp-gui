@@ -4,6 +4,7 @@ import io
 import json
 import os
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -30,9 +31,10 @@ class Server:
         config.YTDLP = str(FAKE)
         config.DEFAULT_DIR = str(Path(self.tmp.name) / "default")  # nie ~/Downloads anfassen
         # Programme: Installationsordner und „GitHub“ im temporären Ordner (siehe fake_release);
-        # deno fehlt, bis ein Test es installiert – unabhängig vom echten deno
+        # deno und ffmpeg fehlen, bis ein Test sie installiert – unabhängig von den echten
         config.TOOLS_DIR = Path(self.tmp.name) / "bin"
         config.DENO = str(config.TOOLS_DIR / "deno")
+        config.FFMPEG = str(config.TOOLS_DIR / "ffmpeg")
         tools.GITHUB = (Path(self.tmp.name) / "github").as_uri()
         tools.tool_cache.clear()
         tools.latest.clear()
@@ -51,18 +53,35 @@ class Server:
         self.srv.server_close()
         self.tmp.cleanup()
 
-    def fake_release(self, version="3.0.0", bad_sum=False):
-        """Legt ein deno-Release wie auf GitHub an (zip mit Skript, das die Version ausgibt)."""
-        asset = tools.asset_name("deno")
-        d = Path(self.tmp.name) / "github" / "denoland/deno/releases/latest/download"
+    def fake_release(self, version="3.0.0", bad_sum=False, key="deno"):
+        """Legt ein Release wie auf GitHub an: deno als zip mit Skript, das die Version ausgibt;
+        ffmpeg wie bei yt-dlp/FFmpeg-Builds (zip bzw. tar.xz, Programme in <ordner>/bin/)."""
+        t = tools.TOOLS[key]
+        asset = tools.asset_name(key)
+        d = Path(self.tmp.name) / "github" / t["repo"] / "releases/latest/download"
         d.mkdir(parents=True, exist_ok=True)
+        if key == "ffmpeg":
+            folder = asset.split(".")[0] + "/bin/"
+            files = {folder + n + config.EXE: f"#!/bin/sh\necho 'ffmpeg version {version} Copyright (c) 2000-2026'\n"
+                     for n in t["files"]}
+            files[folder.replace("bin/", "") + "LICENSE.txt"] = "GPL"
+        else:
+            files = {"deno" + config.EXE: f"#!/bin/sh\necho 'deno {version} (stable, release)'\n"}
         buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w") as z:
-            z.writestr("deno" + config.EXE, f"#!/bin/sh\necho 'deno {version} (stable, release)'\n")
+        if asset.endswith(".zip"):
+            with zipfile.ZipFile(buf, "w") as z:
+                for name, text in files.items():
+                    z.writestr(name, text)
+        else:
+            with tarfile.open(fileobj=buf, mode="w:xz") as tf:
+                for name, text in files.items():
+                    info = tarfile.TarInfo(name)
+                    info.size = len(text.encode())
+                    tf.addfile(info, io.BytesIO(text.encode()))
         data = buf.getvalue()
         (d / asset).write_bytes(data)
         sha = hashlib.sha256(b"anders" if bad_sum else data).hexdigest()
-        (d / (asset + ".sha256sum")).write_text(f"{sha}  {asset}\n")
+        (d / t["sums"].format(asset=asset)).write_text(f"0000  andere-datei.zip\n{sha}  {asset}\n")
 
     def wait_tool(self, timeout=10):
         """Wartet, bis Installieren/Aktualisieren fertig ist, und gibt /api/tools zurück."""
