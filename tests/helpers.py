@@ -15,49 +15,50 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-import ytgui  # noqa: E402
+from backend import config, download, tasks, tools  # noqa: E402,F401
+from backend.server import Handler  # noqa: E402
 
 FAKE = Path(__file__).resolve().parent / "fake_yt_dlp.py"
 
 
 class Server:
-    """ytgui-Server auf freiem Port, mit Fake-yt-dlp und temporärem Standardordner."""
+    """Server auf freiem Port, mit Fake-yt-dlp und temporärem Standardordner."""
 
     def __init__(self):
         FAKE.chmod(0o755)
         self.tmp = tempfile.TemporaryDirectory()
-        ytgui.YTDLP = str(FAKE)
-        ytgui.DEFAULT_DIR = str(Path(self.tmp.name) / "default")  # nie ~/Downloads anfassen
+        config.YTDLP = str(FAKE)
+        config.DEFAULT_DIR = str(Path(self.tmp.name) / "default")  # nie ~/Downloads anfassen
         # Programme: Installationsordner und „GitHub“ im temporären Ordner (siehe fake_release);
         # deno fehlt, bis ein Test es installiert – unabhängig vom echten deno
-        ytgui.TOOLS_DIR = Path(self.tmp.name) / "bin"
-        ytgui.DENO = str(ytgui.TOOLS_DIR / "deno")
-        ytgui.GITHUB = (Path(self.tmp.name) / "github").as_uri()
-        ytgui.tool_cache.clear()
-        ytgui.latest.clear()
-        ytgui.tool_task.clear()
-        ytgui.tool_task["state"] = "idle"
-        ytgui.jobs.clear()
-        ytgui.infos.clear()
-        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), ytgui.Handler)
-        ytgui.PORT = self.srv.server_address[1]  # Host-/Origin-Prüfung auf diesen Port
-        self.base = f"http://127.0.0.1:{ytgui.PORT}"
+        config.TOOLS_DIR = Path(self.tmp.name) / "bin"
+        config.DENO = str(config.TOOLS_DIR / "deno")
+        tools.GITHUB = (Path(self.tmp.name) / "github").as_uri()
+        tools.tool_cache.clear()
+        tools.latest.clear()
+        tools.tool_task.clear()
+        tools.tool_task["state"] = "idle"
+        tasks.jobs.clear()
+        tasks.infos.clear()
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        config.PORT = self.srv.server_address[1]  # Host-/Origin-Prüfung auf diesen Port
+        self.base = f"http://127.0.0.1:{config.PORT}"
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
     def stop(self):
-        ytgui.stop_all()
+        tasks.stop_all()
         self.srv.shutdown()
         self.srv.server_close()
         self.tmp.cleanup()
 
     def fake_release(self, version="3.0.0", bad_sum=False):
         """Legt ein deno-Release wie auf GitHub an (zip mit Skript, das die Version ausgibt)."""
-        asset = ytgui.asset_name("deno")
+        asset = tools.asset_name("deno")
         d = Path(self.tmp.name) / "github" / "denoland/deno/releases/latest/download"
         d.mkdir(parents=True, exist_ok=True)
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as z:
-            z.writestr("deno" + ytgui.EXE, f"#!/bin/sh\necho 'deno {version} (stable, release)'\n")
+            z.writestr("deno" + config.EXE, f"#!/bin/sh\necho 'deno {version} (stable, release)'\n")
         data = buf.getvalue()
         (d / asset).write_bytes(data)
         sha = hashlib.sha256(b"anders" if bad_sum else data).hexdigest()

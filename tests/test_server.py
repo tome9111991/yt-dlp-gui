@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import FakeEnv, Server, pid_alive, wait_for, ytgui
+from helpers import FakeEnv, Server, config, download, pid_alive, tasks, tools, wait_for
 
 
 class ServerTest(unittest.TestCase):
@@ -23,9 +23,9 @@ class ServerTest(unittest.TestCase):
 
     def raw_get(self, path, host=None):
         """GET ohne URL-Normalisierung (für Pfad-Tricks wie /../)."""
-        c = http.client.HTTPConnection("127.0.0.1", ytgui.PORT, timeout=5)
+        c = http.client.HTTPConnection("127.0.0.1", config.PORT, timeout=5)
         c.putrequest("GET", path, skip_host=True)
-        c.putheader("Host", host or f"127.0.0.1:{ytgui.PORT}")
+        c.putheader("Host", host or f"127.0.0.1:{config.PORT}")
         c.endheaders()
         r = c.getresponse()
         body = r.read()
@@ -44,7 +44,7 @@ class StaticFiles(ServerTest):
 
     def test_no_access_outside_static(self):
         for path in ["/ytgui.py", "/../ytgui.py", "/%2e%2e/ytgui.py", "/static/../ytgui.py",
-                     "/../tests/helpers.py", "/nichtda.css", "/README.md"]:
+                     "/../tests/helpers.py", "/../backend/server.py", "/backend/config.py", "/nichtda.css", "/README.md"]:
             with self.subTest(path=path):
                 code, _, body = self.raw_get(path)
                 self.assertEqual(code, 404)
@@ -53,7 +53,7 @@ class StaticFiles(ServerTest):
 
 class Security(ServerTest):
     def test_foreign_host_rejected(self):
-        code, _, _ = self.raw_get("/api/config", host=f"evil.example:{ytgui.PORT}")
+        code, _, _ = self.raw_get("/api/config", host=f"evil.example:{config.PORT}")
         self.assertEqual(code, 403)
 
     def test_foreign_origin_rejected(self):
@@ -85,7 +85,7 @@ class Security(ServerTest):
 class Info(ServerTest):
     def test_config(self):
         code, r = self.s.request("/api/config")
-        self.assertEqual((code, r["default_dir"]), (200, ytgui.DEFAULT_DIR))
+        self.assertEqual((code, r["default_dir"]), (200, config.DEFAULT_DIR))
 
     def test_playlist(self):
         code, st = self.s.load("https://example.com/pl")
@@ -133,7 +133,7 @@ class Info(ServerTest):
             tid = r["task"]
             self.assertTrue(wait_for(lambda: self.s.request(f"/api/info?id={tid}")[1]["page"] >= 1),
                             "Fortschritt schon während des Ladens")
-        proc = ytgui.infos[tid]["proc"]
+        proc = tasks.infos[tid]["proc"]
         self.s.request("/api/info/cancel", {"task": tid})
         self.assertTrue(wait_for(lambda: self.s.request(f"/api/info?id={tid}")[1]["state"] == "cancelled"))
         self.assertTrue(wait_for(lambda: not pid_alive(proc.pid)), "yt-dlp beendet")
@@ -155,25 +155,25 @@ class Info(ServerTest):
 
 class Tools(ServerTest):
     def setUp(self):
-        ytgui.latest.clear()
-        ytgui.tool_cache.clear()
-        (ytgui.TOOLS_DIR / "deno").unlink(missing_ok=True)
+        tools.latest.clear()
+        tools.tool_cache.clear()
+        (config.TOOLS_DIR / "deno").unlink(missing_ok=True)
         shutil.rmtree(Path(self.s.tmp.name) / "github", ignore_errors=True)  # kein Release da
 
     def test_status(self):
         code, r = self.s.request("/api/tools")
         self.assertEqual(code, 200)
-        self.assertEqual(r["ytdlp"], {"found": True, "path": ytgui.YTDLP, "version": "2099.01.01",
+        self.assertEqual(r["ytdlp"], {"found": True, "path": config.YTDLP, "version": "2099.01.01",
                                       "latest": "", "update": False})
         self.assertFalse(r["deno"]["found"])
-        self.assertEqual((r["task"]["state"], r["dir"]), ("idle", str(ytgui.TOOLS_DIR)))
+        self.assertEqual((r["task"]["state"], r["dir"]), ("idle", str(config.TOOLS_DIR)))
 
     def test_update_available(self):
-        ytgui.latest.update(ytdlp="2100.01.01", deno="9.0.0")
+        tools.latest.update(ytdlp="2100.01.01", deno="9.0.0")
         r = self.s.request("/api/tools")[1]
         self.assertEqual((r["ytdlp"]["latest"], r["ytdlp"]["update"]), ("2100.01.01", True))
         self.assertFalse(r["deno"]["update"], "fehlt → Installieren statt Aktualisieren")
-        ytgui.latest["ytdlp"] = "2099.01.01"
+        tools.latest["ytdlp"] = "2099.01.01"
         self.assertFalse(self.s.request("/api/tools")[1]["ytdlp"]["update"])
 
     def test_install_deno(self):
@@ -183,7 +183,7 @@ class Tools(ServerTest):
         st = self.s.wait_tool()
         self.assertEqual((st["task"]["state"], st["task"]["message"]), ("done", "deno 3.0.0 installiert."))
         self.assertEqual((st["deno"]["found"], st["deno"]["version"]), (True, "3.0.0"))
-        self.assertFalse((ytgui.TOOLS_DIR / "deno.part").exists())
+        self.assertFalse((config.TOOLS_DIR / "deno.part").exists())
 
     def test_install_bad_checksum_installs_nothing(self):
         self.s.fake_release(bad_sum=True)
@@ -191,7 +191,7 @@ class Tools(ServerTest):
         st = self.s.wait_tool()
         self.assertEqual(st["task"]["state"], "error")
         self.assertIn("Prüfsumme", st["task"]["message"])
-        self.assertFalse((ytgui.TOOLS_DIR / "deno").exists())
+        self.assertFalse((config.TOOLS_DIR / "deno").exists())
 
     def test_install_offline(self):
         self.s.request("/api/tools/run", {"tool": "deno", "action": "install"})  # kein Release da
@@ -230,16 +230,16 @@ class Tools(ServerTest):
             self.assertIn("warten", r["error"])
             self.s.request("/api/cancel", {"job": jid})
             self.s.wait(jid)
-        ytgui.tool_task["state"] = "running"
+        tools.tool_task["state"] = "running"
         try:
             code, r = self.s.request("/api/info", {"url": "https://example.com/pl"})
             self.assertEqual(code, 400)
             self.assertIn("installiert oder aktualisiert", r["error"])
         finally:
-            ytgui.tool_task["state"] = "idle"
+            tools.tool_task["state"] = "idle"
 
     def test_missing_yt_dlp(self):
-        old, ytgui.YTDLP = ytgui.YTDLP, str(ytgui.TOOLS_DIR / "yt-dlp")
+        old, config.YTDLP = config.YTDLP, str(config.TOOLS_DIR / "yt-dlp")
         try:
             r = self.s.request("/api/tools?fresh=1")[1]
             self.assertFalse(r["ytdlp"]["found"])
@@ -247,7 +247,7 @@ class Tools(ServerTest):
             self.assertEqual(code, 400)
             self.assertIn("Installieren", r["error"])
         finally:
-            ytgui.YTDLP = old
+            config.YTDLP = old
 
 
 class Dirs(ServerTest):
@@ -261,8 +261,8 @@ class Dirs(ServerTest):
 
     def test_default_is_default_dir(self):
         code, r = self.s.request("/api/dirs", {})
-        self.assertEqual((code, r["wanted"]), (200, ytgui.DEFAULT_DIR))
-        self.assertFalse(Path(ytgui.DEFAULT_DIR).exists(), "wird nicht angelegt")
+        self.assertEqual((code, r["wanted"]), (200, config.DEFAULT_DIR))
+        self.assertFalse(Path(config.DEFAULT_DIR).exists(), "wird nicht angelegt")
 
 
     def test_mkdir(self):
@@ -326,18 +326,18 @@ class Download(ServerTest):
         self.assertIn("unbekannt", r["error"])
 
     def test_old_jobs_are_pruned(self):
-        old = ytgui.MAX_JOBS
-        ytgui.MAX_JOBS = 3
+        old = download.MAX_JOBS
+        download.MAX_JOBS = 3
         try:
             ids = []
             for _ in range(5):
                 ids.append(self.s.start())
                 self.s.wait(ids[-1])
-            self.assertLessEqual(len(ytgui.jobs), 3)
-            self.assertIn(ids[-1], ytgui.jobs, "neuester Job bleibt")
+            self.assertLessEqual(len(tasks.jobs), 3)
+            self.assertIn(ids[-1], tasks.jobs, "neuester Job bleibt")
         finally:
-            ytgui.MAX_JOBS = old
-            for jid in list(ytgui.jobs):
+            download.MAX_JOBS = old
+            for jid in list(tasks.jobs):
                 self.s.wait(jid)
 
 

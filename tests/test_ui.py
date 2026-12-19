@@ -79,8 +79,8 @@ class UI(unittest.TestCase):
         self.assertEqual(self.states(), [True] * 4)
 
     def test_1a_tools(self):
-        from helpers import ytgui
-        ytgui.latest["ytdlp"] = "2100.01.01"  # Update verfügbar
+        from helpers import tools
+        tools.latest["ytdlp"] = "2100.01.01"  # Update verfügbar
         try:
             self.ff.go(self.s.base)
             self.assertTrue(self.ff.wait("!!$('tool-deno')"), "Programme angezeigt")
@@ -101,7 +101,7 @@ class UI(unittest.TestCase):
             self.assertTrue(self.ff.wait("$('toolmsg').textContent === 'yt-dlp 2099.01.01 aktualisiert.'"))
             self.shot("ui-programme-fertig")
         finally:
-            ytgui.latest.clear()
+            tools.latest.clear()
 
     def test_1b_sort(self):
         self.load_playlist()

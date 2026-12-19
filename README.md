@@ -19,16 +19,28 @@ Fehlen yt-dlp oder deno, lassen sie sich oben rechts in der Oberfläche installi
 ## Aufbau
 
 ```
-ytgui.py            Backend: HTTP-Server, JSON-API, startet yt-dlp als Unterprozess
+ytgui.py            Start: Server hochfahren, Browser öffnen, bei Strg+C Downloads beenden
+backend/config.py   Einstellungen: Port, Ordner, Programmpfade, Formate, Sonos-Optionen
+backend/tasks.py    Ablage der Hintergrundaufgaben (Downloads, Laden), Prozesse abbrechen
+backend/tools.py    yt-dlp und deno: prüfen, installieren, aktualisieren
+backend/info.py     Infos zu Link/Playlist laden (mit Fortschritt)
+backend/download.py Download: yt-dlp-Befehl bauen, ausführen, Ausgabe auswerten
+backend/folders.py  Ordnerauswahl: Unterordner auflisten, neuen Ordner anlegen
+backend/server.py   HTTP-Server: JSON-API und statische Dateien aus static/
 static/index.html   Frontend: Seitenstruktur
 static/style.css    Frontend: Aussehen (hell/dunkel automatisch)
 static/app.js       Frontend: Logik im Browser (Filter, Auswahl, Fortschritt)
 static/favicon.svg  Logo als Tab-Symbol (dasselbe Logo steht eingebettet im Kopf von index.html)
 tests/              Tests (Unit, Server, Browser), siehe Abschnitt „Tests“
+AGENTS.md           Regeln für KI-Assistenten (Kurzfassung der Richtlinien unten)
+CLAUDE.md, GEMINI.md  binden nur AGENTS.md ein (für Claude Code bzw. Gemini CLI)
 ```
 
 Kein Build-Schritt, keine Abhängigkeiten. Änderungen an `static/` sind nach Neuladen im Browser
-sichtbar, Änderungen an `ytgui.py` erst nach Neustart des Servers.
+sichtbar, Änderungen an `ytgui.py` und `backend/` erst nach Neustart des Servers.
+
+Die Module lesen Einstellungen immer als `config.NAME` (nicht `from .config import NAME`),
+damit Änderungen zur Laufzeit überall ankommen – die Tests setzen z.B. `config.YTDLP` auf das Fake-yt-dlp.
 
 ## Ablauf
 
@@ -83,11 +95,11 @@ Abbrechen und Strg+C beenden yt-dlp samt ffmpeg. Es werden höchstens 20 Jobs un
 
 | Was                           | Wo                                                        |
 |-------------------------------|-----------------------------------------------------------|
-| Sonos-MP3-Einstellungen       | `SONOS_BUILTIN` in `ytgui.py` (Format wie yt-dlp-Config)  |
-| Weitere Formate               | `FORMATS` in `ytgui.py` **und** `<select id="format">` in `index.html` |
-| Standard-Zielordner           | `DEFAULT_DIR` in `ytgui.py`                               |
-| Installationsordner für Programme | `TOOLS_DIR` in `ytgui.py`                             |
-| Port                          | `PORT` in `ytgui.py`                                      |
+| Sonos-MP3-Einstellungen       | `SONOS_BUILTIN` in `backend/config.py` (Format wie yt-dlp-Config) |
+| Weitere Formate               | `FORMATS` in `backend/config.py` **und** `<select id="format">` in `index.html` |
+| Standard-Zielordner           | `DEFAULT_DIR` in `backend/config.py`                      |
+| Installationsordner für Programme | `TOOLS_DIR` in `backend/config.py`                    |
+| Port                          | `PORT` in `backend/config.py`                             |
 | Farben                        | CSS-Variablen in `:root` in `style.css`                   |
 
 Einstellungen der Oberfläche (Filter, Format, Ordner …) merkt sich der Browser im `localStorage`.
@@ -98,7 +110,7 @@ Einstellungen der Oberfläche (Filter, Format, Ordner …) merkt sich der Browse
 - **Klein halten.** Nur Python-Standardbibliothek, kein Framework, kein npm, kein Build.
   Eine neue Abhängigkeit braucht einen sehr guten Grund.
 - **Backend und Frontend getrennt.** HTML/CSS/JS gehören nach `static/`, nicht als String in
-  `ytgui.py`. Das Backend liefert nur JSON und statische Dateien.
+  `backend/`. Das Backend liefert nur JSON und statische Dateien.
 - **yt-dlp macht die Arbeit.** Lieber eine yt-dlp-Option nutzen, als etwas selbst nachzubauen.
 
 **Sicherheit**
@@ -108,13 +120,15 @@ Einstellungen der Oberfläche (Filter, Format, Ordner …) merkt sich der Browse
 - Im Frontend Text nur über `textContent` oder `esc()` einsetzen, nie roh in `innerHTML`.
 - Server nur auf `127.0.0.1` lauschen lassen. Neue POST-Routen mit `check_origin()` schützen.
 
-**Python (`ytgui.py`)**
+**Python (`ytgui.py`, `backend/`)**
+- Ein Modul je Aufgabe (siehe „Aufbau“). Neue Funktion → ins passende Modul; nur für eine
+  wirklich neue Aufgabe ein neues Modul. `server.py` prüft nur die Anfrage und ruft die Module auf.
 - Logik in kleine, reine Funktionen (Eingabe → Ausgabe), z.B. `build_cmd`, `parse_line`,
-  `job_status`. Nebeneffekte (Ordner anlegen, Prozesse starten) gehören in den Handler bzw.
-  `start_job`. Neue Logik bekommt einen Test in `tests/`.
+  `job_status`. Nebeneffekte (Ordner anlegen, Prozesse starten) gehören in eigene Funktionen
+  wie `start_job` oder `make_dir`. Neue Logik bekommt einen Test in `tests/`.
 - Fehler für den Nutzer als `ValueError`/`RuntimeError` mit verständlicher deutscher Meldung
   werfen; der Handler gibt sie als `{"error": …}` zurück.
-- Konstanten (Pfade, Formate, Port) oben in der Datei.
+- Einstellungen (Pfade, Formate, Port) in `backend/config.py`, interne Konstanten oben im jeweiligen Modul.
 
 **Frontend (`static/`)**
 - Jedes Element, das JS anfasst, hat eine `id`. IDs nicht umbenennen, ohne `app.js` anzupassen.
@@ -136,7 +150,7 @@ Alles nur mit der Python-Standardbibliothek; es wird nichts aus dem Internet gel
 
 | Datei                    | Was                                                           | Dauer |
 |--------------------------|---------------------------------------------------------------|-------|
-| `tests/test_ytgui.py`    | Reine Funktionen: `build_cmd`, `parse_line`, `parse_info_line`, `parse_version`, `is_newer`, `asset_name`, `sha_from_sums`, `job_status`, `list_dirs`, `new_dir_path` … | < 1 s |
+| `tests/test_<modul>.py`  | Reine Funktionen, je Modul eine Datei: `test_download.py` (`build_cmd`, `parse_line`, `job_status`), `test_info.py` (`parse_info_line`), `test_tools.py` (`parse_version`, `is_newer`, `asset_name`, `sha_from_sums`), `test_folders.py` (`list_dirs`, `new_dir_path`), `test_tasks.py` (`last_error`) | < 1 s |
 | `tests/test_server.py`   | HTTP-API, Programme installieren/aktualisieren, statische Dateien, Host/Origin-Schutz, Laden mit Fortschritt und Abbrechen, Download, Abbrechen (inkl. ffmpeg-Kindprozess), Aufräumen alter Jobs | ~4 s |
 | `tests/test_ui.py`       | Oberfläche in headless Firefox: Programmanzeige mit Installieren/Aktualisieren, Ladefortschritt, Filter/Häkchen, Sortieren, Ordnerauswahl, Download, Wiederaufnahme nach Neuladen, Abbrechen, Server weg | ~8 s, nur mit `YTGUI_UI=1` |
 
@@ -151,7 +165,7 @@ Hilfsdateien:
 
 Screenshots der Browser-Tests: `YTGUI_SHOTS=/ordner YTGUI_UI=1 python3 -m unittest discover -s tests`.
 
-**Neuer Test?** Reine Logik → `test_ytgui.py`. Neue API-Route oder neues yt-dlp-Verhalten →
+**Neuer Test?** Reine Logik → `test_<modul>.py` des Moduls. Neue API-Route oder neues yt-dlp-Verhalten →
 `test_server.py` (ggf. `fake_yt_dlp.py` um die passende Ausgabe erweitern). Neue Bedienung → `test_ui.py`.
 Tipp: Einen behobenen Bug kurz wieder einbauen und prüfen, dass ein Test fehlschlägt.
 

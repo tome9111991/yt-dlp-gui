@@ -1,0 +1,52 @@
+"""Einstellungen. Zum Anpassen einfach hier ändern.
+
+Die anderen Module lesen die Werte immer als `config.NAME` (nicht per `from config import …`),
+damit Änderungen zur Laufzeit – z.B. durch die Tests – überall ankommen.
+"""
+import os
+import shutil
+from pathlib import Path
+
+HOST, PORT = "127.0.0.1", 8765
+EXE = ".exe" if os.name == "nt" else ""
+# Hierhin installiert die GUI fehlende Programme (Linux/macOS wie üblich ~/.local/bin).
+# main() hängt den Ordner an den PATH an, damit yt-dlp ein dort installiertes deno findet.
+TOOLS_DIR = (Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "yt-dlp-gui" / "bin"
+             if os.name == "nt" else Path.home() / ".local" / "bin")
+YTDLP = shutil.which("yt-dlp") or str(TOOLS_DIR / ("yt-dlp" + EXE))
+# JS-Laufzeit, die yt-dlp für YouTube braucht; gesucht wie von yt-dlp selbst (über PATH)
+DENO = "deno"
+DEFAULT_DIR = str(Path.home() / "Downloads" / "yt-dlp")
+# Frontend (HTML/CSS/JS) liegt in static/ im Projektordner
+STATIC_DIR = (Path(__file__).parent.parent / "static").resolve()
+
+# Sonos-Einstellungen (ursprünglich aus ~/.config/yt-dlp/sonos.conf übernommen, Stand 18.12.2026).
+# Die GUI benutzt nur diese eingebauten Einstellungen, keine externe Config-Datei.
+# Zum Anpassen: einfach hier ändern – gleiches Format wie eine yt-dlp-Config.
+SONOS_BUILTIN = r'''
+# MP3 mit Sonos-tauglichem Cover und Album-Tags
+-x
+--audio-format mp3
+--audio-quality 0
+--embed-metadata
+--embed-thumbnail
+--convert-thumbnails jpg
+# Cover: quadratisch aus der Mitte zuschneiden, 600x600 JPEG
+--ppa "ThumbnailsConvertor+FFmpeg_o:-c:v mjpeg -qmin 1 -qscale:v 3 -vf crop=\"'if(gt(ih,iw),iw,ih)':'if(gt(iw,ih),ih,iw)'\",scale=600:600"
+# Album = Album falls vorhanden, sonst Videotitel
+--parse-metadata "%(album,title)s:%(album)s"
+# Albuminterpret = Albuminterpret/Interpret/Kanal
+--parse-metadata "%(album_artist,artist,uploader)s:%(album_artist)s"
+-o "%(title)s.%(ext)s"
+'''
+
+FORMATS = {
+    # Sonos: Einstellungen aus SONOS_BUILTIN (siehe download.sonos_args); -o/-P der GUI haben Vorrang
+    "sonos": None,
+    "video_best": ["-t", "mp4"],
+    "video_1080": ["-t", "mp4", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b"],
+    "video_720": ["-t", "mp4", "-f", "bv*[height<=720]+ba/b[height<=720]/b"],
+    "audio_mp3": ["-t", "mp3", "--embed-metadata", "--embed-thumbnail"],
+    "audio_orig": ["-f", "ba/b", "-x", "--embed-metadata"],
+}
+COOKIE_BROWSERS = {"", "firefox", "chrome", "chromium", "brave", "edge", "opera", "vivaldi"}
