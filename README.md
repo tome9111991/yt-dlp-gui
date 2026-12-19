@@ -1,0 +1,138 @@
+# yt-dlp GUI
+
+Kleine lokale Web-Oberfläche für [yt-dlp](https://github.com/yt-dlp/yt-dlp): Link einfügen,
+Videos einer Playlist auswählen/filtern, Format wählen, herunterladen.
+
+## Start
+
+```bash
+python3 ~/yt-dlp-gui/ytgui.py              # öffnet http://127.0.0.1:8765 im Browser
+python3 ~/yt-dlp-gui/ytgui.py --no-browser # nur Server starten
+```
+
+Beenden mit `Strg+C`.
+
+**Voraussetzungen:** Python 3.8+ (nur Standardbibliothek), yt-dlp (neuere Version mit `-t`-Presets),
+ffmpeg (für MP3/Konvertierung), aktueller Browser.
+
+## Aufbau
+
+```
+ytgui.py            Backend: HTTP-Server, JSON-API, startet yt-dlp als Unterprozess
+static/index.html   Frontend: Seitenstruktur
+static/style.css    Frontend: Aussehen (hell/dunkel automatisch)
+static/app.js       Frontend: Logik im Browser (Filter, Auswahl, Fortschritt)
+tests/              Tests (Unit, Server, Browser), siehe Abschnitt „Tests“
+```
+
+Kein Build-Schritt, keine Abhängigkeiten. Änderungen an `static/` sind nach Neuladen im Browser
+sichtbar, Änderungen an `ytgui.py` erst nach Neustart des Servers.
+
+## Ablauf
+
+1. **Laden:** `POST /api/info` führt `yt-dlp --flat-playlist -J` aus und liefert Titel, Länge,
+   Kanal und Vorschaubild jedes Eintrags.
+2. **Auswählen:** Filter (Max. Länge, Ausschlusswörter) und Häkchen laufen nur im Browser.
+   Von Hand gesetzte Häkchen bleiben bei Filteränderungen erhalten; „Filter neu anwenden“
+   verwirft sie. Ein Klick auf die Zeile setzt/entfernt das Häkchen.
+3. **Download:** `POST /api/download` baut den yt-dlp-Befehl (`build_cmd`) und startet ihn in
+   einem Thread (`run_job`, eigene Prozessgruppe). Jede Ausgabezeile wertet `parse_line` aus
+   (Fortschritt, Phase Download/Verarbeiten, aktuelle Datei, Fehler, übersprungen).
+4. **Fortschritt:** Das Frontend fragt alle 800 ms `GET /api/job?id=…&since=…` ab und bekommt
+   nur neue Log-Zeilen. Ist der Server weg, erscheint ein Hinweis und es wird weiter versucht.
+   Nach Neuladen der Seite holt sie sich einen laufenden Download über `/api/active` zurück.
+
+### API
+
+| Methode | Pfad              | Zweck                                         |
+|---------|-------------------|-----------------------------------------------|
+| GET     | `/`, `/<datei>`   | Dateien aus `static/`                         |
+| GET     | `/api/config`     | Standard-Zielordner                           |
+| POST    | `/api/info`       | `{url, cookies}` → Playlist-/Video-Infos      |
+| POST    | `/api/download`   | `{url, playlist, indices, format, outdir, folder, archive, cookies}` → `{job}` |
+| GET     | `/api/job?id=…&since=n` | Status, Prozent, Phase; Log ab Zeile n  |
+| GET     | `/api/active`     | ID des laufenden Downloads oder `null`        |
+| POST    | `/api/cancel`     | `{job}` → Download abbrechen                  |
+
+Der Server lauscht nur auf `127.0.0.1` und akzeptiert nur den Host `127.0.0.1`/`localhost`
+(Schutz gegen DNS-Rebinding). POST-Anfragen nur von der eigenen Seite (Origin-Prüfung).
+Abbrechen und Strg+C beenden yt-dlp samt ffmpeg. Es werden höchstens 20 Jobs gemerkt.
+
+## Anpassen
+
+| Was                           | Wo                                                        |
+|-------------------------------|-----------------------------------------------------------|
+| Sonos-MP3-Einstellungen       | `SONOS_BUILTIN` in `ytgui.py` (Format wie yt-dlp-Config)  |
+| Weitere Formate               | `FORMATS` in `ytgui.py` **und** `<select id="format">` in `index.html` |
+| Standard-Zielordner           | `DEFAULT_DIR` in `ytgui.py`                               |
+| Port                          | `PORT` in `ytgui.py`                                      |
+| Farben                        | CSS-Variablen in `:root` in `style.css`                   |
+
+Einstellungen der Oberfläche (Filter, Format, Ordner …) merkt sich der Browser im `localStorage`.
+
+## Richtlinien fürs Weiterentwickeln
+
+**Grundsätze**
+- **Klein halten.** Nur Python-Standardbibliothek, kein Framework, kein npm, kein Build.
+  Eine neue Abhängigkeit braucht einen sehr guten Grund.
+- **Backend und Frontend getrennt.** HTML/CSS/JS gehören nach `static/`, nicht als String in
+  `ytgui.py`. Das Backend liefert nur JSON und statische Dateien.
+- **yt-dlp macht die Arbeit.** Lieber eine yt-dlp-Option nutzen, als etwas selbst nachzubauen.
+
+**Sicherheit**
+- yt-dlp immer mit Argumentliste aufrufen (`subprocess.run([...])`), **nie** mit `shell=True`.
+- Vor der URL immer `"--"` setzen, damit eine URL nie als Option gelesen wird.
+- Werte vom Browser prüfen (z.B. `COOKIE_BROWSERS`, `FORMATS` als feste Liste).
+- Im Frontend Text nur über `textContent` oder `esc()` einsetzen, nie roh in `innerHTML`.
+- Server nur auf `127.0.0.1` lauschen lassen. Neue POST-Routen mit `check_origin()` schützen.
+
+**Python (`ytgui.py`)**
+- Logik in kleine, reine Funktionen (Eingabe → Ausgabe), z.B. `build_cmd`, `parse_line`,
+  `job_status`. Nebeneffekte (Ordner anlegen, Prozesse starten) gehören in den Handler bzw.
+  `start_job`. Neue Logik bekommt einen Test in `tests/`.
+- Fehler für den Nutzer als `ValueError`/`RuntimeError` mit verständlicher deutscher Meldung
+  werfen; der Handler gibt sie als `{"error": …}` zurück.
+- Konstanten (Pfade, Formate, Port) oben in der Datei.
+
+**Frontend (`static/`)**
+- Jedes Element, das JS anfasst, hat eine `id`. IDs nicht umbenennen, ohne `app.js` anzupassen.
+- Farben und Abstände über CSS-Variablen, damit Hell- und Dunkelmodus zusammen passen.
+- Sichtbarkeit über die Klasse `hidden` steuern (`show(id, an)`), nicht über Inline-Styles.
+- Die Tabelle einmal bauen (`buildTable`), danach nur Zeilen aktualisieren (`paint`), damit
+  auch große Playlists flüssig bleiben.
+
+**Vor dem Fertigmelden prüfen**
+```bash
+python3 -m unittest discover -s tests               # alle Tests (Browser-Tests übersprungen)
+YTGUI_UI=1 python3 -m unittest discover -s tests    # inkl. Browser-Tests (bei Frontend-Änderungen)
+```
+Bei Änderungen am Aussehen zusätzlich im Browser hell und dunkel ansehen.
+
+## Tests
+
+Alles nur mit der Python-Standardbibliothek; es wird nichts aus dem Internet geladen.
+
+| Datei                    | Was                                                           | Dauer |
+|--------------------------|---------------------------------------------------------------|-------|
+| `tests/test_ytgui.py`    | Reine Funktionen: `build_cmd`, `parse_line`, `job_status` …  | < 1 s |
+| `tests/test_server.py`   | HTTP-API, statische Dateien, Host/Origin-Schutz, Download, Abbrechen (inkl. ffmpeg-Kindprozess), Aufräumen alter Jobs | ~4 s |
+| `tests/test_ui.py`       | Oberfläche in headless Firefox: Filter/Häkchen, Download, Wiederaufnahme nach Neuladen, Abbrechen, Server weg | ~8 s, nur mit `YTGUI_UI=1` |
+
+Hilfsdateien:
+- `tests/fake_yt_dlp.py`: ersetzt yt-dlp in den Tests. Gibt eine Test-Playlist bzw. typische
+  Download-Ausgabe aus; Verhalten per `FAKE_YTDLP=fast|slow|error`.
+- `tests/helpers.py`: startet den Server im Testprozess auf freiem Port, mit Fake-yt-dlp und
+  temporärem Zielordner (`~/Downloads` wird nie angefasst).
+- `tests/marionette.py`: steuert Firefox über dessen eingebaute Fernsteuerung (kein Selenium nötig).
+
+Screenshots der Browser-Tests: `YTGUI_SHOTS=/ordner YTGUI_UI=1 python3 -m unittest discover -s tests`.
+
+**Neuer Test?** Reine Logik → `test_ytgui.py`. Neue API-Route oder neues yt-dlp-Verhalten →
+`test_server.py` (ggf. `fake_yt_dlp.py` um die passende Ausgabe erweitern). Neue Bedienung → `test_ui.py`.
+Tipp: Einen behobenen Bug kurz wieder einbauen und prüfen, dass ein Test fehlschlägt.
+
+## Bekannte Grenzen
+
+- Es läuft immer nur ein Download gleichzeitig pro Browserfenster.
+- Fortschritt wird pro Datei angezeigt, nicht für die ganze Playlist (dafür „Video x von y“).
+- Jobs liegen nur im Speicher: Nach einem Neustart des Servers sind sie weg.

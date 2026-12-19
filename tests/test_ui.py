@@ -1,0 +1,129 @@
+"""Browser-Tests: klickt die Oberfläche in einem headless Firefox durch.
+
+Nur auf Wunsch, weil langsamer und Firefox nötig:
+    YTGUI_UI=1 python3 -m unittest discover -s tests
+Screenshots bei Bedarf: YTGUI_SHOTS=/ein/ordner
+"""
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import FakeEnv, Server, pid_alive, wait_for
+
+ENABLED = os.environ.get("YTGUI_UI") == "1" and shutil.which("firefox")
+
+
+@unittest.skipUnless(ENABLED, "Browser-Tests: mit YTGUI_UI=1 einschalten (braucht Firefox)")
+class UI(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from marionette import Firefox
+        cls.s = Server()
+        cls.ff = Firefox()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.ff.close()
+        cls.s.stop()
+
+    # --- Hilfen ---
+    def states(self):
+        return self.ff.js("return info.entries.map(e => e.on)")
+
+    def text(self, el_id):
+        return self.ff.js(f"return document.getElementById('{el_id}').textContent")
+
+    def set_input(self, el_id, value):
+        self.ff.js(f"const el = $('{el_id}'); el.value = {value!r}; el.dispatchEvent(new Event('input'))")
+
+    def load_playlist(self):
+        self.ff.go(self.s.base)
+        self.ff.js("$('maxdur').value = ''; $('words').value = ''; "
+                   "$('url').value = 'https://example.com/pl'; $('load').click()")
+        self.assertTrue(self.ff.wait("info && $('tbody').children.length === 4"), "Liste geladen")
+
+    def shot(self, name):
+        if os.environ.get("YTGUI_SHOTS"):
+            self.ff.screenshot(Path(os.environ["YTGUI_SHOTS"]) / f"{name}.png")
+
+    # --- Tests (laufen in Namensreihenfolge) ---
+    def test_1_filter_and_selection(self):
+        self.load_playlist()
+        self.assertTrue(self.ff.js("return !document.querySelector('#tbody b')"), "HTML im Titel nicht ausgeführt")
+        self.assertIn("<b>Waves</b>", self.text("tbody"))
+
+        self.set_input("words", "live")
+        self.assertTrue(self.ff.wait("!info.entries[1].on"))
+        self.assertEqual(self.states(), [True, False, True, True])
+        self.assertIn("„live“", self.text("tbody"))
+
+        self.ff.js("$('tbody').children[1].querySelector('.title').click()")
+        self.assertEqual(self.states(), [True, True, True, True], "Zeilenklick setzt Häkchen")
+
+        self.set_input("maxdur", "60")
+        self.assertTrue(self.ff.wait("!info.entries[2].on"))
+        self.assertEqual(self.states(), [True, True, False, True], "manuelles Häkchen bleibt")
+        self.assertIn("zu lang", self.text("tbody"))
+
+        self.ff.js("$('refilter').click()")
+        self.assertEqual(self.states(), [True, False, False, True], "Filter neu anwenden verwirft es")
+        self.assertTrue(self.text("count").startswith("2 von 4"))
+        self.shot("ui-liste")
+
+        self.ff.js("$('none').click()")
+        self.assertEqual(self.states(), [False] * 4)
+        self.assertTrue(self.ff.js("return $('go').disabled"), "ohne Auswahl kein Download")
+        self.ff.js("$('all').click()")
+        self.assertEqual(self.states(), [True] * 4)
+
+    def test_2_download(self):
+        self.load_playlist()
+        out = tempfile.mkdtemp(prefix="ytgui-ui-")
+        try:
+            self.ff.js(f"$('outdir').value = {out!r}; $('go').click()")
+            self.assertTrue(self.ff.wait("$('pstate').textContent.startsWith('Fertig')"))
+            self.assertIn("1 übersprungen", self.text("pstate"))
+            self.assertEqual(self.ff.js("return $('progcard').dataset.state"), "done")
+            self.assertFalse(self.ff.js("return $('go').disabled"), "danach wieder freigegeben")
+            self.ff.js("$('logbox').open = true")
+            self.assertTrue(self.ff.wait("$('log').textContent.startsWith('$ ')"), "Log zeigt Befehl")
+            self.shot("ui-fertig")
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
+    def test_3_resume_after_reload_and_cancel(self):
+        with tempfile.TemporaryDirectory() as d:
+            child_file = Path(d) / "child.pid"
+            with FakeEnv(FAKE_YTDLP="slow", FAKE_CHILD=str(child_file)):
+                self.s.start()
+                self.assertTrue(wait_for(child_file.exists))
+            self.ff.go(self.s.base)  # frisch geöffnete Seite
+            self.assertTrue(self.ff.wait("!$('progcard').classList.contains('hidden')"), "Fortschritt sichtbar")
+            self.assertTrue(self.ff.wait("/%|Verarbeite/.test($('pstate').textContent)"))
+            self.assertTrue(self.ff.js("return !$('cancel').classList.contains('hidden')"))
+            self.shot("ui-wiederaufnahme")
+
+            self.ff.js("$('cancel').click()")
+            self.assertTrue(self.ff.wait("$('pstate').textContent === 'Abgebrochen.'"))
+            self.assertTrue(wait_for(lambda: not pid_alive(int(child_file.read_text()))),
+                            "Kindprozess beendet")
+
+    def test_4_server_gone(self):
+        with tempfile.TemporaryDirectory() as d:
+            with FakeEnv(FAKE_YTDLP="slow", FAKE_CHILD=str(Path(d) / "child.pid")):
+                self.s.start()
+            self.ff.go(self.s.base)
+            self.assertTrue(self.ff.wait("/%|Verarbeite/.test($('pstate').textContent)"))
+            self.s.stop()
+            try:
+                self.assertTrue(self.ff.wait("$('pstate').textContent.includes('Keine Verbindung')"),
+                                "Hinweis statt Einfrieren")
+                self.shot("ui-offline")
+            finally:
+                type(self).s = Server()  # für tearDownClass
+
+
+if __name__ == "__main__":
+    unittest.main()

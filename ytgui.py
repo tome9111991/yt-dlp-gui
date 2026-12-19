@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""Kleine Web-Oberfläche für yt-dlp.
+
+Start:  python3 ~/yt-dlp-gui/ytgui.py
+Dann im Browser: http://127.0.0.1:8765  (öffnet sich automatisch)
+Beenden: Strg+C im Terminal.
+
+Läuft nur lokal (127.0.0.1), braucht nur Python 3 und yt-dlp (+ ffmpeg für MP3).
+
+Aufbau:
+  ytgui.py           Backend: HTTP-Server, JSON-API, Aufruf von yt-dlp
+  static/index.html  Frontend: Seitenstruktur
+  static/style.css   Frontend: Aussehen
+  static/app.js      Frontend: Logik im Browser
+"""
+import json
+import os
+import shlex
+import signal
+import shutil
+import subprocess
+import sys
+import threading
+import uuid
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+HOST, PORT = "127.0.0.1", 8765
+YTDLP = shutil.which("yt-dlp") or str(Path.home() / ".local/bin/yt-dlp")
+DEFAULT_DIR = str(Path.home() / "Downloads" / "yt-dlp")
+# Frontend (HTML/CSS/JS) liegt in static/ neben diesem Skript
+STATIC_DIR = (Path(__file__).parent / "static").resolve()
+CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+}
+# Sonos-Einstellungen (ursprünglich aus ~/.config/yt-dlp/sonos.conf übernommen, Stand 18.12.2026).
+# Die GUI benutzt nur diese eingebauten Einstellungen, keine externe Config-Datei.
+# Zum Anpassen: einfach hier ändern – gleiches Format wie eine yt-dlp-Config.
+SONOS_BUILTIN = r'''
+# MP3 mit Sonos-tauglichem Cover und Album-Tags
+-x
+--audio-format mp3
+--audio-quality 0
+--embed-metadata
+--embed-thumbnail
+--convert-thumbnails jpg
+# Cover: quadratisch aus der Mitte zuschneiden, 600x600 JPEG
+--ppa "ThumbnailsConvertor+FFmpeg_o:-c:v mjpeg -qmin 1 -qscale:v 3 -vf crop=\"'if(gt(ih,iw),iw,ih)':'if(gt(iw,ih),ih,iw)'\",scale=600:600"
+# Album = Album falls vorhanden, sonst Videotitel
+--parse-metadata "%(album,title)s:%(album)s"
+# Albuminterpret = Albuminterpret/Interpret/Kanal
+--parse-metadata "%(album_artist,artist,uploader)s:%(album_artist)s"
+-o "%(title)s.%(ext)s"
+'''
+
+
+def sonos_args() -> list:
+    return shlex.split(SONOS_BUILTIN, comments=True)
+
+
+jobs = {}
+jobs_lock = threading.Lock()
+MAX_JOBS = 20      # so viele Jobs merken, ältere fertige werden verworfen
+MAX_LOG = 400      # so viele Log-Zeilen pro Job behalten
+# Zeilen dieser yt-dlp-Nachbearbeitungsschritte → Phase "Verarbeite" statt Prozentanzeige
+POSTPROC_TAGS = ("[ExtractAudio]", "[Merger]", "[EmbedThumbnail]", "[Metadata]",
+                 "[ThumbnailsConvertor]", "[VideoConvertor]", "[VideoRemuxer]", "[Fixup")
+
+FORMATS = {
+    # Sonos: Einstellungen aus SONOS_BUILTIN (siehe sonos_args); -o/-P der GUI haben Vorrang
+    "sonos": None,
+    "video_best": ["-t", "mp4"],
+    "video_1080": ["-t", "mp4", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b"],
+    "video_720": ["-t", "mp4", "-f", "bv*[height<=720]+ba/b[height<=720]/b"],
+    "audio_mp3": ["-t", "mp3", "--embed-metadata", "--embed-thumbnail"],
+    "audio_orig": ["-f", "ba/b", "-x", "--embed-metadata"],
+}
+COOKIE_BROWSERS = {"", "firefox", "chrome", "chromium", "brave", "edge", "opera", "vivaldi"}
+
+
+def last_error(stderr: str) -> str:
+    lines = [l for l in stderr.strip().splitlines() if l.strip()]
+    errs = [l for l in lines if "ERROR" in l]
+    return (errs or lines or ["Unbekannter Fehler von yt-dlp"])[-1]
+
+
+def fetch_info(url: str, cookies: str) -> dict:
+    cmd = [YTDLP, "--flat-playlist", "-J", "--no-warnings"]
+    if cookies:
+        cmd += ["--cookies-from-browser", cookies]
+    cmd += ["--", url]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    if p.returncode != 0 or not p.stdout.strip():
+        raise RuntimeError(last_error(p.stderr))
+    data = json.loads(p.stdout)
+
+    def thumb(e) -> str:
+        # YouTube: kleines Vorschaubild (320x180) direkt über die Video-ID
+        vid = e.get("id")
+        if vid and "Youtube" in (e.get("ie_key") or e.get("extractor_key") or ""):
+            return f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"
+        # Andere Seiten: kleinstes Bild ab 160 px Breite, sonst irgendeins
+        thumbs = [t for t in e.get("thumbnails") or [] if t.get("url")]
+        good = [t for t in thumbs if (t.get("width") or 0) >= 160]
+        if good:
+            url = min(good, key=lambda t: t["width"])["url"]
+        elif thumbs:
+            url = thumbs[-1]["url"]
+        else:
+            url = e.get("thumbnail") or ""
+        return url if url.startswith(("https://", "http://")) else ""
+
+    def entry(i, e):
+        return {
+            "index": i,
+            "title": e.get("title") or "(ohne Titel)",
+            "duration": e.get("duration"),
+            "channel": e.get("channel") or e.get("uploader") or "",
+            "thumb": thumb(e),
+        }
+
+    if data.get("_type") == "playlist":
+        entries = [entry(i, e) for i, e in enumerate(data.get("entries") or [], 1) if e]
+        return {"playlist": True, "title": data.get("title") or "Playlist", "entries": entries}
+    return {"playlist": False, "title": data.get("title") or "", "entries": [entry(1, data)]}
+
+
+def output_dir(o: dict) -> Path:
+    return Path(o.get("outdir") or DEFAULT_DIR).expanduser()
+
+
+def build_cmd(o: dict) -> list:
+    """Baut den yt-dlp-Befehl aus den Optionen des Frontends (ohne Nebeneffekte)."""
+    url = (o.get("url") or "").strip()
+    if not url:
+        raise ValueError("Kein Link.")
+    key = o.get("format") if o.get("format") in FORMATS else "sonos"
+    fmt = sonos_args() if key == "sonos" else FORMATS[key]
+    outdir = output_dir(o)
+
+    cmd = [YTDLP, "--newline", "--color", "never", "-i",
+           "--progress-template", "download:[prog]%(progress._percent_str)s",
+           "-P", str(outdir)]
+    cmd += fmt
+
+    if o.get("playlist"):
+        if o.get("folder", True):
+            cmd += ["-o", "%(playlist_title)s/%(playlist_index)03d - %(title)s.%(ext)s"]
+        else:
+            cmd += ["-o", "%(title)s.%(ext)s"]
+        try:
+            indices = sorted({int(i) for i in o.get("indices") or []})
+        except (TypeError, ValueError):
+            raise ValueError("Ungültige Auswahl.") from None
+        if not indices:
+            raise ValueError("Keine Videos ausgewählt.")
+        if indices[0] < 1:
+            raise ValueError("Ungültige Auswahl.")
+        cmd += ["--yes-playlist", "-I", ",".join(map(str, indices))]
+    else:
+        cmd += ["--no-playlist", "-o", "%(title)s.%(ext)s"]
+
+    if o.get("archive"):
+        cmd += ["--download-archive", str(outdir / "archiv.txt")]
+    cookies = o.get("cookies") or ""
+    if cookies:
+        cmd += ["--cookies-from-browser", cookies]
+    cmd += ["--", url]
+    return cmd
+
+
+def parse_line(job: dict, line: str) -> bool:
+    """Wertet eine Ausgabezeile von yt-dlp aus. Gibt False zurück, wenn sie nicht ins Log soll."""
+    if line.startswith("[prog]"):
+        try:
+            job["percent"] = float(line[6:].strip().rstrip("%"))
+            job["phase"] = "download"
+        except ValueError:
+            pass
+        return False
+    if line.startswith("[download] Downloading item "):
+        parts = line.split()
+        try:
+            job["item"], job["total"] = int(parts[3]), int(parts[5])
+            job["percent"] = 0.0
+        except (IndexError, ValueError):
+            pass
+    elif "has already been recorded in the archive" in line:
+        job["skipped"] = job.get("skipped", 0) + 1
+    elif line.startswith("ERROR"):
+        job["errors"] = job.get("errors", 0) + 1
+    if line.startswith(POSTPROC_TAGS):
+        job["phase"] = "post"
+    elif line.startswith("[download]"):  # Cover-Konvertierung läuft schon vor dem Download
+        job["phase"] = "download"
+    if "] Destination: " in line:  # Download-Ziel oder Ergebnis der Konvertierung
+        job["current"] = Path(line.split("] Destination: ", 1)[1]).name
+    return True
+
+
+def stop_proc(proc: subprocess.Popen):
+    """Beendet yt-dlp samt Unterprozessen (z.B. ffmpeg)."""
+    try:
+        if hasattr(os, "killpg"):
+            os.killpg(proc.pid, signal.SIGTERM)
+        else:
+            proc.terminate()
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def run_job(job: dict, cmd: list):
+    try:
+        # Eigene Prozessgruppe, damit Abbrechen auch ffmpeg erwischt
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, bufsize=1, errors="replace",
+                                start_new_session=hasattr(os, "killpg"))
+    except Exception as e:  # noqa: BLE001
+        job.update(state="error", message=str(e))
+        return
+    job["proc"] = proc
+    if job.get("cancel"):  # Abbrechen kam, bevor der Prozess lief
+        stop_proc(proc)
+    with proc.stdout:  # Pipe am Ende schließen
+        for raw in proc.stdout:
+            line = raw.rstrip()
+            if line and parse_line(job, line):
+                job["log"].append(line)
+                job["nlog"] += 1
+                if len(job["log"]) > MAX_LOG:
+                    del job["log"][:100]
+    rc = proc.wait()
+    if job.get("cancel"):
+        job.update(state="cancelled", message="Abgebrochen.")
+    elif rc == 0:
+        job.update(state="done", message="Fertig!", percent=100.0)
+    else:
+        job.update(state="error",
+                   message=f"Fertig, aber {job.get('errors', 0) or 'einige'} Fehler – siehe Log.")
+
+
+def start_job(cmd: list) -> str:
+    jid = uuid.uuid4().hex[:10]
+    job = {"state": "running", "phase": "download", "percent": 0.0, "item": 0, "total": 0,
+           "current": "", "log": ["$ " + shlex.join(cmd)], "nlog": 1, "message": ""}
+    with jobs_lock:
+        # Alte, fertige Jobs verwerfen (dict behält die Reihenfolge → älteste zuerst)
+        done = [k for k, j in jobs.items() if j["state"] != "running"]
+        for k in done[:max(0, len(jobs) + 1 - MAX_JOBS)]:
+            del jobs[k]
+        jobs[jid] = job
+    threading.Thread(target=run_job, args=(job, cmd), daemon=True).start()
+    return jid
+
+
+def job_status(job: dict, since: int = 0) -> dict:
+    """Status für das Frontend; vom Log nur die Zeilen ab Nummer `since`."""
+    st = {k: v for k, v in job.items() if k not in ("proc", "log")}
+    first = job["nlog"] - len(job["log"])  # Nummer der ältesten noch gespeicherten Zeile
+    st["log_full"] = since < first          # Frontend muss sein Log ersetzen statt anhängen
+    st["log"] = job["log"][max(0, since - first):]
+    return st
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def send_json(self, obj, code=200):
+        data = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(n) or b"{}")
+
+    def check_host(self) -> bool:
+        # Nur Aufrufe über 127.0.0.1/localhost zulassen (Schutz gegen DNS-Rebinding).
+        ok = self.headers.get("Host") in (None, f"{HOST}:{PORT}", f"localhost:{PORT}")
+        if not ok:
+            self.send_json({"error": "forbidden"}, 403)
+        return ok
+
+    def check_origin(self) -> bool:
+        # Nur Anfragen von dieser Seite selbst zulassen (Schutz gegen fremde Webseiten).
+        origin = self.headers.get("Origin")
+        ok = origin in (None, f"http://{HOST}:{PORT}", f"http://localhost:{PORT}")
+        if not ok:
+            self.send_json({"error": "forbidden"}, 403)
+        return ok
+
+    def send_static(self, name: str):
+        # Nur Dateien direkt aus static/ ausliefern (kein Zugriff außerhalb).
+        f = (STATIC_DIR / name).resolve()
+        ctype = CONTENT_TYPES.get(f.suffix)
+        if f.parent != STATIC_DIR or not ctype or not f.is_file():
+            return self.send_json({"error": "not found"}, 404)
+        data = f.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if not self.check_host():
+            return
+        u = urlsplit(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path == "/api/job":
+            job = jobs.get(q.get("id", ""))
+            if not job:
+                return self.send_json({"error": "Job unbekannt (Server neu gestartet?)"}, 404)
+            try:
+                since = int(q.get("since", 0))
+            except ValueError:
+                since = 0
+            self.send_json(job_status(job, since))
+        elif u.path == "/api/active":
+            running = [jid for jid, j in jobs.items() if j["state"] == "running"]
+            self.send_json({"job": running[-1] if running else None})
+        elif u.path == "/api/config":
+            self.send_json({"default_dir": DEFAULT_DIR})
+        else:
+            self.send_static(u.path.lstrip("/") or "index.html")
+
+    def do_POST(self):
+        if not (self.check_host() and self.check_origin()):
+            return
+        try:
+            b = self.body()
+            if self.path == "/api/info":
+                url = (b.get("url") or "").strip()
+                if not url:
+                    raise ValueError("Bitte einen Link eingeben.")
+                cookies = b.get("cookies") or ""
+                if cookies not in COOKIE_BROWSERS:
+                    raise ValueError("Unbekannter Browser.")
+                self.send_json(fetch_info(url, cookies))
+            elif self.path == "/api/download":
+                if (b.get("cookies") or "") not in COOKIE_BROWSERS:
+                    raise ValueError("Unbekannter Browser.")
+                cmd = build_cmd(b)
+                output_dir(b).mkdir(parents=True, exist_ok=True)
+                self.send_json({"job": start_job(cmd)})
+            elif self.path == "/api/cancel":
+                job = jobs.get(b.get("job"))
+                if job and job["state"] == "running":
+                    job["cancel"] = True
+                    if job.get("proc"):
+                        stop_proc(job["proc"])
+                self.send_json({"ok": True})
+            else:
+                self.send_json({"error": "not found"}, 404)
+        except Exception as e:  # noqa: BLE001
+            self.send_json({"error": str(e)}, 400)
+
+
+def main():
+    if not Path(YTDLP).exists():
+        sys.exit("yt-dlp nicht gefunden. Installieren mit: pip install -U yt-dlp")
+    if not (STATIC_DIR / "index.html").is_file():
+        sys.exit(f"Frontend fehlt: {STATIC_DIR}/index.html nicht gefunden.")
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    url = f"http://{HOST}:{PORT}"
+    print(f"yt-dlp GUI läuft auf {url}  (Beenden mit Strg+C)")
+    if "--no-browser" not in sys.argv:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        # Laufende Downloads mit beenden (sie laufen in eigener Prozessgruppe)
+        for job in list(jobs.values()):
+            if job["state"] == "running" and job.get("proc"):
+                job["cancel"] = True
+                stop_proc(job["proc"])
+        print("\nBeendet.")
+
+
+if __name__ == "__main__":
+    main()

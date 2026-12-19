@@ -1,0 +1,189 @@
+"""Tests für den HTTP-Server: API, statische Dateien, Sicherheitsprüfungen, Download-Ablauf.
+
+Läuft mit Fake-yt-dlp (tests/fake_yt_dlp.py), lädt nichts aus dem Internet.
+"""
+import http.client
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import FakeEnv, Server, pid_alive, wait_for, ytgui
+
+
+class ServerTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.s = Server()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.s.stop()
+
+    def raw_get(self, path, host=None):
+        """GET ohne URL-Normalisierung (für Pfad-Tricks wie /../)."""
+        c = http.client.HTTPConnection("127.0.0.1", ytgui.PORT, timeout=5)
+        c.putrequest("GET", path, skip_host=True)
+        c.putheader("Host", host or f"127.0.0.1:{ytgui.PORT}")
+        c.endheaders()
+        r = c.getresponse()
+        body = r.read()
+        c.close()
+        return r.status, r.getheader("Content-Type"), body
+
+
+class StaticFiles(ServerTest):
+    def test_frontend_files(self):
+        for path, ctype in [("/", "text/html"), ("/index.html", "text/html"),
+                            ("/style.css", "text/css"), ("/app.js", "text/javascript")]:
+            with self.subTest(path=path):
+                code, ct, _ = self.raw_get(path)
+                self.assertEqual(code, 200)
+                self.assertTrue(ct.startswith(ctype))
+
+    def test_no_access_outside_static(self):
+        for path in ["/ytgui.py", "/../ytgui.py", "/%2e%2e/ytgui.py", "/static/../ytgui.py",
+                     "/../tests/helpers.py", "/nichtda.css", "/README.md"]:
+            with self.subTest(path=path):
+                code, _, body = self.raw_get(path)
+                self.assertEqual(code, 404)
+                self.assertNotIn(b"import", body)
+
+
+class Security(ServerTest):
+    def test_foreign_host_rejected(self):
+        code, _, _ = self.raw_get("/api/config", host=f"evil.example:{ytgui.PORT}")
+        self.assertEqual(code, 403)
+
+    def test_foreign_origin_rejected(self):
+        code, r = self.s.request("/api/info", {"url": "x"}, {"Origin": "http://evil.example"})
+        self.assertEqual((code, r["error"]), (403, "forbidden"))
+
+    def test_own_origin_allowed(self):
+        code, _ = self.s.request("/api/info", {"url": "x"}, {"Origin": self.s.base})
+        self.assertEqual(code, 200)
+
+    def test_unknown_browser_rejected(self):
+        for path in ("/api/info", "/api/download"):
+            with self.subTest(path=path):
+                code, r = self.s.request(path, {"url": "x", "cookies": "; rm -rf /"})
+                self.assertEqual((code, r["error"]), (400, "Unbekannter Browser."))
+
+
+class Info(ServerTest):
+    def test_config(self):
+        code, r = self.s.request("/api/config")
+        self.assertEqual((code, r["default_dir"]), (200, ytgui.DEFAULT_DIR))
+
+    def test_playlist(self):
+        code, r = self.s.request("/api/info", {"url": "https://example.com/pl"})
+        self.assertEqual(code, 200)
+        self.assertTrue(r["playlist"])
+        self.assertEqual(r["title"], "Test-Playlist")
+        e = r["entries"]
+        self.assertEqual(len(e), 4, "null-Eintrag wird übersprungen")
+        self.assertEqual([x["index"] for x in e], [1, 2, 4, 5], "Index = Position in der Playlist")
+        self.assertEqual(e[0]["thumb"], "https://i.ytimg.com/vi/yt1/mqdefault.jpg")
+        self.assertEqual(e[1]["thumb"], "https://img/mittel.jpg", "kleinstes Bild ab 160 px")
+        self.assertEqual(e[1]["channel"], "K2", "uploader als Ersatz für channel")
+        self.assertEqual(e[2]["thumb"], "", "nur http(s)-Bilder")
+
+    def test_single_video(self):
+        code, r = self.s.request("/api/info", {"url": "https://example.com/video"})
+        self.assertEqual(code, 200)
+        self.assertFalse(r["playlist"])
+        self.assertEqual(r["entries"][0]["title"], "Einzelvideo")
+
+    def test_yt_dlp_error_is_shown(self):
+        with FakeEnv(FAKE_YTDLP="error"):
+            code, r = self.s.request("/api/info", {"url": "https://example.com/pl"})
+        self.assertEqual((code, r["error"]), (400, "ERROR: [youtube] abc: Video unavailable"))
+
+    def test_empty_url(self):
+        code, r = self.s.request("/api/info", {"url": "  "})
+        self.assertEqual((code, r["error"]), (400, "Bitte einen Link eingeben."))
+
+
+class Download(ServerTest):
+    def test_complete_download(self):
+        with tempfile.TemporaryDirectory() as d:
+            args_file, outdir = Path(d) / "args.json", Path(d) / "neu" / "ordner"
+            with FakeEnv(FAKE_ARGS=str(args_file)):
+                st = self.s.wait(self.s.start(indices=[3, 1], outdir=str(outdir), archive=True))
+            self.assertEqual(st["state"], "done")
+            self.assertTrue(st["message"].startswith("Fertig"))
+            self.assertEqual((st["item"], st["total"], st["skipped"]), (2, 2, 1))
+            self.assertEqual(st["current"], "A.mp3", "Dateiname nach Konvertierung")
+            self.assertEqual(st["percent"], 100.0)
+            self.assertTrue(outdir.is_dir(), "Zielordner wird angelegt")
+            args = json.loads(args_file.read_text())
+            self.assertEqual(args[args.index("-I") + 1], "1,3")
+            self.assertEqual(args[args.index("--download-archive") + 1], str(outdir / "archiv.txt"))
+            self.assertEqual(args[-2:], ["--", "https://example.com/pl"])
+
+    def test_error_download(self):
+        with FakeEnv(FAKE_YTDLP="error"):
+            st = self.s.wait(self.s.start())
+        self.assertEqual((st["state"], st["errors"]), ("error", 1))
+        self.assertIn("1 Fehler", st["message"])
+
+    def test_invalid_request_creates_nothing(self):
+        outdir = Path(self.s.tmp.name) / "darf-nicht-entstehen"
+        code, r = self.s.request("/api/download", {"url": "u", "playlist": True, "indices": [],
+                                                   "outdir": str(outdir)})
+        self.assertEqual((code, r["error"]), (400, "Keine Videos ausgewählt."))
+        self.assertFalse(outdir.exists())
+
+    def test_log_is_incremental(self):
+        jid = self.s.start()
+        st = self.s.wait(jid)
+        _, full = self.s.request(f"/api/job?id={jid}&since=0")
+        self.assertTrue(full["log"][0].startswith("$ "), "erste Zeile ist der Befehl")
+        self.assertFalse(any(l.startswith("[prog]") for l in full["log"]), "Fortschritt nicht im Log")
+        self.assertEqual(len(full["log"]), full["nlog"])
+        _, none = self.s.request(f"/api/job?id={jid}&since={st['nlog']}")
+        self.assertEqual(none["log"], [])
+
+    def test_unknown_job(self):
+        code, r = self.s.request("/api/job?id=gibtsnicht")
+        self.assertEqual(code, 404)
+        self.assertIn("unbekannt", r["error"])
+
+    def test_old_jobs_are_pruned(self):
+        old = ytgui.MAX_JOBS
+        ytgui.MAX_JOBS = 3
+        try:
+            ids = []
+            for _ in range(5):
+                ids.append(self.s.start())
+                self.s.wait(ids[-1])
+            self.assertLessEqual(len(ytgui.jobs), 3)
+            self.assertIn(ids[-1], ytgui.jobs, "neuester Job bleibt")
+        finally:
+            ytgui.MAX_JOBS = old
+            for jid in list(ytgui.jobs):
+                self.s.wait(jid)
+
+
+class Cancel(ServerTest):
+    def test_cancel_stops_yt_dlp_and_child_processes(self):
+        with tempfile.TemporaryDirectory() as d:
+            child_file = Path(d) / "child.pid"
+            with FakeEnv(FAKE_YTDLP="slow", FAKE_CHILD=str(child_file)):
+                jid = self.s.start()
+                self.assertTrue(wait_for(child_file.exists), "Kindprozess gestartet")
+            child = int(child_file.read_text())
+            self.assertEqual(self.s.request("/api/active")[1]["job"], jid)
+
+            self.s.request("/api/cancel", {"job": jid})
+            st = self.s.wait(jid)
+            self.assertEqual((st["state"], st["message"]), ("cancelled", "Abgebrochen."))
+            self.assertTrue(wait_for(lambda: not pid_alive(child)), "Kindprozess (ffmpeg) beendet")
+            self.assertIsNone(self.s.request("/api/active")[1]["job"])
+
+    def test_cancel_unknown_job_is_harmless(self):
+        self.assertEqual(self.s.request("/api/cancel", {"job": "nix"}), (200, {"ok": True}))
+
+
+if __name__ == "__main__":
+    unittest.main()

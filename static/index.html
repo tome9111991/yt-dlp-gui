@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>yt-dlp GUI</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <div class="logo">&#9654;</div>
+    <div><h1>yt-dlp</h1><p class="mut">Videos und Playlists herunterladen</p></div>
+  </header>
+
+  <div class="card">
+    <div class="urlbar">
+      <input type="text" id="url" placeholder="Link zu Video oder Playlist einfügen …" autofocus>
+      <button id="load">Laden</button>
+    </div>
+    <div id="loadmsg" class="mut" style="margin-top:10px"></div>
+  </div>
+
+  <div class="card hidden" id="listcard">
+    <div class="head">
+      <strong id="pltitle"></strong>
+      <span class="pill" id="count"></span>
+    </div>
+    <div class="row" style="margin-bottom:16px; align-items:flex-end">
+      <label class="f">Max. Länge (Minuten)
+        <input type="number" id="maxdur" min="0" step="1" style="width:150px" placeholder="egal"></label>
+      <label class="f grow">Titel ausschließen, wenn er enthält (Komma-getrennt)
+        <input type="text" id="words" placeholder="z.B. live, liveset, dj set"></label>
+    </div>
+    <div class="row" style="margin-bottom:12px; gap:8px">
+      <button class="sec" id="all">Alle</button>
+      <button class="sec" id="none">Keine</button>
+      <button class="sec" id="refilter" title="Verwirft von Hand gesetzte Häkchen und wählt nur nach Filter aus">Filter neu anwenden</button>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr><th style="width:36px"></th><th>#</th><th></th><th>Titel</th><th style="text-align:right">Länge</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card hidden" id="optcard">
+    <div class="row" style="align-items:flex-end">
+      <label class="f">Format
+        <select id="format">
+          <option value="sonos" selected>Sonos – MP3 mit Cover</option>
+          <option value="video_best">Video – beste Qualität (MP4)</option>
+          <option value="video_1080">Video – max. 1080p (MP4)</option>
+          <option value="video_720">Video – max. 720p (MP4)</option>
+          <option value="audio_mp3">Nur Audio – MP3</option>
+          <option value="audio_orig">Nur Audio – Originalformat (m4a/opus)</option>
+        </select></label>
+      <label class="f grow">Zielordner
+        <input type="text" id="outdir"></label>
+    </div>
+    <div class="row" style="margin-top:16px; gap:22px">
+      <label class="chk" id="folderwrap"><input type="checkbox" id="folder" checked> Unterordner mit Playlist-Name + Nummerierung</label>
+      <label class="chk"><input type="checkbox" id="archive" checked> Schon geladene überspringen</label>
+    </div>
+    <details>
+      <summary>Erweitert</summary>
+      <div class="row" style="margin-top:10px">
+        <label class="f">Cookies aus Browser (für private Playlists / „Später ansehen“)
+          <select id="cookies">
+            <option value="">keine</option><option>firefox</option><option>chrome</option>
+            <option>chromium</option><option>brave</option><option>edge</option>
+            <option>opera</option><option>vivaldi</option>
+          </select></label>
+      </div>
+    </details>
+    <hr>
+    <button class="big" id="go">Herunterladen</button>
+  </div>
+
+  <div class="card hidden" id="progcard">
+    <div class="head" style="margin-bottom:12px">
+      <strong id="pstate">Lade …</strong><span class="mut" id="pitem"></span>
+    </div>
+    <div class="bar"><div id="pbar"></div></div>
+    <div class="row" style="margin-top:10px; justify-content:space-between; flex-wrap:nowrap">
+      <div class="mut" id="pcur" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap"></div>
+      <button class="sec hidden" id="cancel">Abbrechen</button>
+    </div>
+    <details id="logbox"><summary>Log anzeigen</summary><pre id="log"></pre></details>
+  </div>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>

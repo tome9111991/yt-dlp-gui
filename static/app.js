@@ -1,0 +1,220 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const show = (id, on = true) => $(id).classList.toggle("hidden", !on);
+
+const POLL_MS = 800;     // Fortschritt abfragen
+const RETRY_MS = 2000;   // erneut versuchen, wenn der Server nicht antwortet
+const MAX_LOG = 400;     // so viele Log-Zeilen im Browser behalten
+
+let info = null;         // geladene Playlist-/Video-Infos (entries mit on/manual/reason)
+let jobId = null;        // laufender Download
+let logLines = [], logSeen = 0;  // Log im Browser; Anzahl bereits empfangener Zeilen
+
+// ---------- Einstellungen merken ----------
+const SAVE = ["maxdur", "words", "format", "outdir", "folder", "archive", "cookies"];
+async function loadSettings() {
+  const s = JSON.parse(localStorage.getItem("ytgui") || "{}");
+  for (const k of SAVE) if (k in s) {
+    const el = $(k); if (el.type === "checkbox") el.checked = s[k]; else el.value = s[k];
+  }
+  // Standard-Zielordner kommt vom Backend
+  if (!$("outdir").value) {
+    try { $("outdir").value = (await api("/api/config")).default_dir; } catch {}
+  }
+}
+function saveSettings() {
+  const s = {}; for (const k of SAVE) { const el = $(k); s[k] = el.type === "checkbox" ? el.checked : el.value; }
+  localStorage.setItem("ytgui", JSON.stringify(s));
+}
+SAVE.forEach(k => $(k).addEventListener("change", saveSettings));
+
+// ---------- Hilfsfunktionen ----------
+const fmt = s => {
+  if (s == null) return "?";
+  s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0");
+};
+const esc = t => String(t).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const reEsc = t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+async function api(path, body) {
+  const r = await fetch(path, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
+  let j = {}; try { j = await r.json(); } catch {}
+  if (!r.ok) { const err = new Error(j.error || r.statusText); err.status = r.status; throw err; }
+  return j;
+}
+
+// ---------- Filter ----------
+// Baut die Prüffunktion einmal pro Filteränderung (nicht pro Eintrag).
+// Sie liefert den Grund, warum ein Eintrag rausfällt, oder null.
+function makeFilter() {
+  const max = parseFloat($("maxdur").value);
+  const words = $("words").value.split(",").map(w => w.trim()).filter(Boolean)
+    .map(w => [w, new RegExp("(^|[^\\p{L}\\p{N}])" + reEsc(w) + "($|[^\\p{L}\\p{N}])", "iu")]);
+  return e => {
+    if (max > 0 && e.duration != null && e.duration > max * 60) return "zu lang";
+    for (const [w, re] of words) if (re.test(e.title)) return "„" + w + "“";
+    return null;
+  };
+}
+
+// Von Hand gesetzte Häkchen (e.manual) bleiben erhalten; reset=true verwirft sie.
+function applyFilter(reset = false) {
+  if (!info) return;
+  const reason = makeFilter();
+  for (const e of info.entries) {
+    if (reset) e.manual = null;
+    e.reason = reason(e);
+    e.on = e.manual ?? !e.reason;
+    paint(e);
+  }
+  count();
+}
+let filterTimer;
+const filterSoon = () => { clearTimeout(filterTimer); filterTimer = setTimeout(applyFilter, 150); };
+
+// ---------- Liste ----------
+// Tabelle wird einmal pro Laden gebaut; danach aktualisiert paint() nur einzelne Zeilen.
+function buildTable() {
+  const frag = document.createDocumentFragment();
+  for (const e of info.entries) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td><input type="checkbox"></td>
+      <td class="n">${e.index}</td>
+      <td class="th">${e.thumb ? `<img src="${esc(e.thumb)}" loading="lazy" referrerpolicy="no-referrer" alt="">` : `<div class="ph"></div>`}</td>
+      <td class="t"><span class="title"></span><span class="tag hidden"></span>
+        ${e.channel ? `<div class="ch">${esc(e.channel)}</div>` : ""}</td>
+      <td class="d">${fmt(e.duration)}</td>`;
+    tr.querySelector(".title").textContent = e.title;
+    e.tr = tr; e.box = tr.querySelector("input"); e.tag = tr.querySelector(".tag");
+    e.box.onchange = () => { e.manual = e.on = e.box.checked; paint(e); count(); };
+    tr.onclick = ev => { if (ev.target !== e.box) e.box.click(); };  // ganze Zeile klickbar
+    frag.appendChild(tr);
+  }
+  $("tbody").replaceChildren(frag);
+}
+function paint(e) {
+  e.tr.classList.toggle("off", !e.on);
+  e.box.checked = e.on;
+  e.tag.textContent = e.reason || "";
+  e.tag.classList.toggle("hidden", !e.reason);
+}
+function setAll(on) {
+  if (!info) return;
+  for (const e of info.entries) { e.manual = e.on = on; paint(e); }
+  count();
+}
+function count() {
+  if (!info) { $("go").disabled = true; return; }
+  let n = 0, tot = 0;
+  for (const e of info.entries) if (e.on) { n++; tot += e.duration || 0; }
+  $("count").textContent = `${n} von ${info.entries.length} ausgewählt · ${fmt(tot)} gesamt`;
+  $("go").disabled = n === 0 || !!jobId;
+}
+
+// ---------- Laden ----------
+$("load").onclick = async () => {
+  const url = $("url").value.trim(); if (!url) return;
+  $("load").disabled = true; $("loadmsg").className = "mut";
+  $("loadmsg").textContent = "Lade Infos … (bei großen Playlists kann das etwas dauern)";
+  try {
+    info = await api("/api/info", {url, cookies: $("cookies").value});
+    info.url = url;
+    $("pltitle").textContent = (info.playlist ? "Playlist: " : "Video: ") + info.title;
+    show("folderwrap", info.playlist);
+    show("listcard"); show("optcard");
+    $("loadmsg").textContent = "";
+    buildTable(); applyFilter();
+  } catch (err) { $("loadmsg").className = "err"; $("loadmsg").textContent = err.message; }
+  $("load").disabled = false;
+};
+$("url").addEventListener("keydown", e => { if (e.key === "Enter") $("load").click(); });
+$("maxdur").addEventListener("input", filterSoon);
+$("words").addEventListener("input", filterSoon);
+$("refilter").onclick = () => applyFilter(true);
+$("all").onclick = () => setAll(true);
+$("none").onclick = () => setAll(false);
+
+// ---------- Download ----------
+$("go").onclick = async () => {
+  if (!info || jobId) return;
+  saveSettings();
+  $("go").disabled = true;
+  try {
+    const r = await api("/api/download", {
+      url: info.url, playlist: info.playlist, indices: info.entries.filter(e => e.on).map(e => e.index),
+      format: $("format").value, outdir: $("outdir").value, folder: $("folder").checked,
+      archive: $("archive").checked, cookies: $("cookies").value,
+    });
+    watch(r.job);
+  } catch (err) { alert(err.message); count(); }
+};
+$("cancel").onclick = async () => {
+  if (!jobId) return;
+  $("cancel").disabled = true;
+  try { await api("/api/cancel", {job: jobId}); } catch (err) { alert(err.message); }
+  $("cancel").disabled = false;
+};
+
+// Fortschritt eines Jobs anzeigen und abfragen, bis er fertig ist
+function watch(id) {
+  jobId = id; logLines = []; logSeen = 0;
+  $("log").textContent = ""; $("pbar").style.width = "0%";
+  $("progcard").dataset.state = "running";
+  $("pstate").className = ""; $("pstate").textContent = "Starte …";
+  show("progcard"); show("cancel"); count();
+  poll();
+}
+async function poll() {
+  if (!jobId) return;
+  let j;
+  try {
+    j = await api(`/api/job?id=${jobId}&since=${logSeen}`);
+  } catch (err) {
+    if (err.status === 404) return finish({state: "error", message: err.message});
+    // Server nicht erreichbar: Hinweis zeigen und weiter versuchen
+    $("pstate").className = "err";
+    $("pstate").textContent = "Keine Verbindung zum Server … versuche erneut";
+    return setTimeout(poll, RETRY_MS);
+  }
+  showStatus(j);
+  if (j.state === "running") setTimeout(poll, POLL_MS); else finish(j);
+}
+function showStatus(j) {
+  const pct = j.percent || 0;
+  $("progcard").dataset.state = j.state;
+  $("pbar").style.width = pct + "%";
+  $("pitem").textContent = j.total ? `Video ${j.item} von ${j.total}` : "";
+  $("pcur").textContent = j.current || "";
+  if (j.state === "running") {
+    $("pstate").className = "";
+    $("pstate").textContent = j.phase === "post" ? "Verarbeite …" : `Lade herunter … ${pct.toFixed(0)} %`;
+  }
+  // Server schickt nur neue Log-Zeilen (oder alles, wenn log_full)
+  logLines = j.log_full ? j.log : logLines.concat(j.log);
+  if (logLines.length > MAX_LOG) logLines = logLines.slice(-MAX_LOG);
+  logSeen = j.nlog;
+  if (j.log.length || j.log_full) renderLog();
+}
+function finish(j) {
+  jobId = null; show("cancel", false);
+  $("progcard").dataset.state = j.state;
+  let msg = j.message || "Beendet."; if (j.skipped) msg += ` (${j.skipped} übersprungen, waren schon geladen)`;
+  $("pstate").textContent = msg; $("pstate").className = j.state === "done" ? "" : "err";
+  count();
+}
+// Log nur zeichnen, wenn er aufgeklappt ist
+function renderLog(toBottom = false) {
+  if (!$("logbox").open) return;
+  const log = $("log"), atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 5;
+  log.textContent = logLines.join("\n");
+  if (atBottom || toBottom) log.scrollTop = log.scrollHeight;
+}
+$("logbox").addEventListener("toggle", () => renderLog(true));
+
+// ---------- Start ----------
+(async () => {
+  await loadSettings();
+  // Läuft noch ein Download (z.B. nach Neuladen der Seite)? Dann weiter anzeigen.
+  try { const a = await api("/api/active"); if (a.job) watch(a.job); } catch {}
+})();
