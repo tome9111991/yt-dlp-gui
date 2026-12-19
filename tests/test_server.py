@@ -86,6 +86,17 @@ class Info(ServerTest):
         code, r = self.s.request("/api/config")
         self.assertEqual((code, r["default_dir"]), (200, ytgui.DEFAULT_DIR))
 
+    def test_tools(self):
+        code, r = self.s.request("/api/tools")
+        self.assertEqual(code, 200)
+        self.assertEqual(r["ytdlp"], {"found": True, "path": ytgui.YTDLP, "version": "2099.01.01"})
+        self.assertEqual(r["deno"], {"found": False, "path": "", "version": ""})
+        old, ytgui.DENO = ytgui.DENO, ytgui.YTDLP  # irgendein vorhandenes Programm
+        try:
+            self.assertTrue(self.s.request("/api/tools")[1]["deno"]["found"])
+        finally:
+            ytgui.DENO = old
+
     def test_playlist(self):
         code, st = self.s.load("https://example.com/pl")
         self.assertEqual((code, st["state"]), (200, "done"))

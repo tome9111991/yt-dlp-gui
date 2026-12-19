@@ -361,8 +361,27 @@ function renderLog(toBottom = false) {
 }
 $("logbox").addEventListener("toggle", () => renderLog(true));
 
+// ---------- Installierte Programme (oben rechts) ----------
+const TOOL_HINTS = {
+  ytdlp: "yt-dlp nicht gefunden. Installieren: pip install -U yt-dlp",
+  deno: "deno nicht gefunden – YouTube-Downloads scheitern dann oft mit Fehler 403.\n" +
+        "Installieren: curl -fsSL https://deno.land/install.sh | sh",
+};
+async function loadTools() {
+  let t; try { t = await api("/api/tools"); } catch { return; }
+  $("tools").replaceChildren(...[["ytdlp", "yt-dlp"], ["deno", "deno"]].map(([key, name]) => {
+    const x = t[key], s = document.createElement("span");
+    s.id = "tool-" + key;
+    s.className = "tool " + (x.found ? "ok" : "miss");
+    s.textContent = x.found ? `${name} ${x.version || "(Version unbekannt)"}` : `${name} fehlt`;
+    s.title = x.found ? x.path : TOOL_HINTS[key];
+    return s;
+  }));
+}
+
 // ---------- Start ----------
 (async () => {
+  loadTools();
   await loadSettings();
   // Läuft noch ein Download (z.B. nach Neuladen der Seite)? Dann weiter anzeigen.
   try { const a = await api("/api/active"); if (a.job) watch(a.job); } catch {}

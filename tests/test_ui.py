@@ -78,6 +78,15 @@ class UI(unittest.TestCase):
         self.ff.js("$('all').click()")
         self.assertEqual(self.states(), [True] * 4)
 
+    def test_1a_tools(self):
+        self.ff.go(self.s.base)
+        self.assertTrue(self.ff.wait("!!$('tool-deno')"), "Programme angezeigt")
+        self.assertEqual(self.text("tool-ytdlp"), "yt-dlp 2099.01.01")
+        self.assertEqual(self.text("tool-deno"), "deno fehlt")
+        self.assertTrue(self.ff.js("return $('tool-deno').classList.contains('miss')"))
+        self.assertIn("403", self.ff.js("return $('tool-deno').title"))
+        self.shot("ui-programme")
+
     def test_1b_sort(self):
         self.load_playlist()
         order = lambda: self.ff.js("return [...$('tbody').children].map(tr => +tr.querySelector('.n').textContent)")

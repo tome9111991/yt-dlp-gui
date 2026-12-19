@@ -23,6 +23,14 @@ header { display:flex; align-items:center; gap:14px; margin-bottom:28px; }
 .logo path { fill:none; stroke:var(--acc-ink); stroke-width:3; stroke-linecap:round; stroke-linejoin:round; }
 h1 { margin:0; font-size:24px; line-height:1.2; font-weight:700; letter-spacing:-.015em; }
 header p { margin:2px 0 0; }
+/* Installierte Programme oben rechts: Punkt neutral, fehlt → rot */
+.tools { margin-left:auto; display:flex; flex-direction:column; align-items:flex-end; gap:2px;
+  font-size:12.5px; color:var(--mut); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.tool { cursor:default; }
+.tool::before { content:""; display:inline-block; width:6px; height:6px; margin-right:7px;
+  border-radius:50%; background:var(--mut); vertical-align:1px; }
+.tool.miss { color:var(--err); }
+.tool.miss::before { background:var(--err); }
 
 /* Abschnitte nur durch Abstand und eine feine Linie getrennt */
 section { padding:28px 0; border-top:1px solid var(--line); }

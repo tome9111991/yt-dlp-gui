@@ -55,6 +55,7 @@ sichtbar, Änderungen an `ytgui.py` erst nach Neustart des Servers.
 |---------|-------------------|-----------------------------------------------|
 | GET     | `/`, `/<datei>`   | Dateien aus `static/`                         |
 | GET     | `/api/config`     | Standard-Zielordner                           |
+| GET     | `/api/tools`      | yt-dlp und deno: `{found, path, version}` je Programm (Anzeige oben rechts) |
 | POST    | `/api/info`       | `{url, cookies}` → `{task}`, lädt Playlist-/Video-Infos im Hintergrund |
 | GET     | `/api/info?id=…`  | Stand `{state, title, page, item, total}`; fertig mit `result`, Fehler mit `error` |
 | POST    | `/api/info/cancel`| `{task}` → Laden abbrechen                    |
@@ -125,9 +126,9 @@ Alles nur mit der Python-Standardbibliothek; es wird nichts aus dem Internet gel
 
 | Datei                    | Was                                                           | Dauer |
 |--------------------------|---------------------------------------------------------------|-------|
-| `tests/test_ytgui.py`    | Reine Funktionen: `build_cmd`, `parse_line`, `parse_info_line`, `job_status`, `list_dirs`, `new_dir_path` … | < 1 s |
+| `tests/test_ytgui.py`    | Reine Funktionen: `build_cmd`, `parse_line`, `parse_info_line`, `parse_version`, `job_status`, `list_dirs`, `new_dir_path` … | < 1 s |
 | `tests/test_server.py`   | HTTP-API, statische Dateien, Host/Origin-Schutz, Laden mit Fortschritt und Abbrechen, Download, Abbrechen (inkl. ffmpeg-Kindprozess), Aufräumen alter Jobs | ~4 s |
-| `tests/test_ui.py`       | Oberfläche in headless Firefox: Ladefortschritt, Filter/Häkchen, Sortieren, Ordnerauswahl, Download, Wiederaufnahme nach Neuladen, Abbrechen, Server weg | ~8 s, nur mit `YTGUI_UI=1` |
+| `tests/test_ui.py`       | Oberfläche in headless Firefox: Programmanzeige, Ladefortschritt, Filter/Häkchen, Sortieren, Ordnerauswahl, Download, Wiederaufnahme nach Neuladen, Abbrechen, Server weg | ~8 s, nur mit `YTGUI_UI=1` |
 
 Hilfsdateien:
 - `tests/fake_yt_dlp.py`: ersetzt yt-dlp in den Tests. Gibt eine Test-Playlist bzw. typische

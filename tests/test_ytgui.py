@@ -179,5 +179,13 @@ class LastError(unittest.TestCase):
         self.assertEqual(ytgui.last_error(""), "Unbekannter Fehler von yt-dlp")
 
 
+
+class ParseVersion(unittest.TestCase):
+    def test_versions(self):
+        self.assertEqual(ytgui.parse_version("2026.12.12\n"), "2026.12.12")
+        self.assertEqual(ytgui.parse_version("deno 2.9.9 (stable, release)\nv8 15.8.62.23\n"), "2.9.9")
+        self.assertEqual(ytgui.parse_version("kaputt"), "")
+
+
 if __name__ == "__main__":
     unittest.main()

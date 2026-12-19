@@ -31,6 +31,8 @@ from urllib.parse import parse_qs, urlsplit
 
 HOST, PORT = "127.0.0.1", 8765
 YTDLP = shutil.which("yt-dlp") or str(Path.home() / ".local/bin/yt-dlp")
+# JS-Laufzeit, die yt-dlp für YouTube braucht; gesucht wie von yt-dlp selbst (über PATH)
+DENO = "deno"
 DEFAULT_DIR = str(Path.home() / "Downloads" / "yt-dlp")
 # Frontend (HTML/CSS/JS) liegt in static/ neben diesem Skript
 STATIC_DIR = (Path(__file__).parent / "static").resolve()
@@ -93,6 +95,29 @@ def last_error(stderr: str) -> str:
     lines = [l for l in stderr.strip().splitlines() if l.strip()]
     errs = [l for l in lines if "ERROR" in l]
     return (errs or lines or ["Unbekannter Fehler von yt-dlp"])[-1]
+
+
+VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
+
+
+def parse_version(out: str) -> str:
+    """Versionsnummer aus der Ausgabe von `--version` (yt-dlp: "2026.12.12", deno: "deno 2.9.9 (…)")."""
+    m = VERSION_RE.search(out)
+    return m.group(0) if m else ""
+
+
+def tool_info(cmd: str) -> dict:
+    """Ist das Programm da, wo liegt es, welche Version? Für die Anzeige oben rechts."""
+    path = shutil.which(cmd)
+    if not path:
+        return {"found": False, "path": "", "version": ""}
+    try:
+        r = subprocess.run([path, "--version"], capture_output=True, text=True,
+                           errors="replace", timeout=15)
+        version = parse_version(r.stdout)
+    except (OSError, subprocess.SubprocessError):
+        version = ""
+    return {"found": True, "path": path, "version": version}
 
 
 def info_cmd(url: str, cookies: str) -> list:
@@ -460,6 +485,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"job": running[-1] if running else None})
         elif u.path == "/api/config":
             self.send_json({"default_dir": DEFAULT_DIR})
+        elif u.path == "/api/tools":
+            self.send_json({"ytdlp": tool_info(YTDLP), "deno": tool_info(DENO)})
         else:
             self.send_static(u.path.lstrip("/") or "index.html")
 

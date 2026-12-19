@@ -36,6 +36,9 @@ def out(*lines):
 
 
 args = sys.argv[1:]
+if args == ["--version"]:
+    out("2099.01.01")
+    sys.exit(0)
 mode = os.environ.get("FAKE_YTDLP", "fast")
 if os.environ.get("FAKE_ARGS"):
     Path(os.environ["FAKE_ARGS"]).write_text(json.dumps(args))

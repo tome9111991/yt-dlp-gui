@@ -24,6 +24,7 @@ class Server:
         FAKE.chmod(0o755)
         self.tmp = tempfile.TemporaryDirectory()
         ytgui.YTDLP = str(FAKE)
+        ytgui.DENO = "ytgui-test-kein-deno"  # gilt als fehlend; unabhängig vom echten deno
         ytgui.DEFAULT_DIR = str(Path(self.tmp.name) / "default")  # nie ~/Downloads anfassen
         ytgui.jobs.clear()
         ytgui.infos.clear()
