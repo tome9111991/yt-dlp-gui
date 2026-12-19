@@ -109,6 +109,23 @@ class UI(unittest.TestCase):
         self.assertTrue(self.ff.wait("$('sort-index').classList.contains('asc')"), "Liste neu geladen")
         self.assertEqual(order(), [1, 2, 4, 5], "neue Liste startet unsortiert")
 
+    def test_1c_load_progress_and_cancel(self):
+        self.ff.go(self.s.base)
+        with FakeEnv(FAKE_YTDLP="slow"):  # langsamer Info-Abruf, hängt am Ende
+            self.ff.js("$('url').value = 'https://example.com/pl'; $('load').click()")
+            self.assertTrue(self.ff.wait("$('lstate').textContent.includes('Seite')"), "Seiten werden angezeigt")
+            self.assertTrue(self.ff.js("return $('lbarbox').classList.contains('indet')"),
+                            "wandernder Balken, solange die Gesamtzahl fehlt")
+            self.assertTrue(self.ff.wait("$('lstate').textContent.includes('von 5')"), "Eintrag x von 5")
+            self.assertTrue(self.ff.wait("parseFloat($('lbar').style.width) > 0"))
+            self.assertFalse(self.ff.js("return $('lbarbox').classList.contains('indet')"))
+            self.assertIn("Test-Playlist", self.text("ltitle"))
+            self.assertTrue(self.ff.js("return $('load').disabled"), "kein zweites Laden gleichzeitig")
+            self.shot("ui-laden")
+            self.ff.js("$('lcancel').click()")
+            self.assertTrue(self.ff.wait("$('loadmsg').textContent === 'Laden abgebrochen.'"))
+        self.assertTrue(self.ff.js("return $('loadprog').classList.contains('hidden') && !$('load').disabled"))
+
     def test_2_download(self):
         self.load_playlist()
         out = tempfile.mkdtemp(prefix="ytgui-ui-")

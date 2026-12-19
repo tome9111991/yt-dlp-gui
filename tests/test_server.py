@@ -87,8 +87,11 @@ class Info(ServerTest):
         self.assertEqual((code, r["default_dir"]), (200, ytgui.DEFAULT_DIR))
 
     def test_playlist(self):
-        code, r = self.s.request("/api/info", {"url": "https://example.com/pl"})
-        self.assertEqual(code, 200)
+        code, st = self.s.load("https://example.com/pl")
+        self.assertEqual((code, st["state"]), (200, "done"))
+        self.assertEqual((st["title"], st["page"], st["item"], st["total"]),
+                         ("Test-Playlist", 3, 5, 5), "Fortschritt aus dem Protokoll")
+        r = st["result"]
         self.assertTrue(r["playlist"])
         self.assertEqual(r["title"], "Test-Playlist")
         e = r["entries"]
@@ -100,15 +103,49 @@ class Info(ServerTest):
         self.assertEqual(e[2]["thumb"], "", "nur http(s)-Bilder")
 
     def test_single_video(self):
-        code, r = self.s.request("/api/info", {"url": "https://example.com/video"})
-        self.assertEqual(code, 200)
+        code, st = self.s.load("https://example.com/video")
+        self.assertEqual((code, st["state"]), (200, "done"))
+        r = st["result"]
         self.assertFalse(r["playlist"])
         self.assertEqual(r["entries"][0]["title"], "Einzelvideo")
 
     def test_yt_dlp_error_is_shown(self):
         with FakeEnv(FAKE_YTDLP="error"):
+            _, st = self.s.load("https://example.com/pl")
+        self.assertEqual((st["state"], st["error"]), ("error", "ERROR: [youtube] abc: Video unavailable"))
+        self.assertNotIn("result", st)
+
+    def test_cookies_passed_to_yt_dlp(self):
+        with tempfile.TemporaryDirectory() as d:
+            args_file = Path(d) / "args.json"
+            with FakeEnv(FAKE_ARGS=str(args_file)):
+                self.s.load("https://example.com/video", cookies="firefox")
+            args = json.loads(args_file.read_text())
+        self.assertIn("-J", args)
+        self.assertEqual(args[args.index("--cookies-from-browser") + 1], "firefox")
+        self.assertEqual(args[-2:], ["--", "https://example.com/video"])
+
+    def test_cancel_stops_loading(self):
+        with FakeEnv(FAKE_YTDLP="slow"):  # offen lassen, bis yt-dlp im Thread gestartet ist
             code, r = self.s.request("/api/info", {"url": "https://example.com/pl"})
-        self.assertEqual((code, r["error"]), (400, "ERROR: [youtube] abc: Video unavailable"))
+            self.assertEqual(code, 200)
+            tid = r["task"]
+            self.assertTrue(wait_for(lambda: self.s.request(f"/api/info?id={tid}")[1]["page"] >= 1),
+                            "Fortschritt schon während des Ladens")
+        proc = ytgui.infos[tid]["proc"]
+        self.s.request("/api/info/cancel", {"task": tid})
+        self.assertTrue(wait_for(lambda: self.s.request(f"/api/info?id={tid}")[1]["state"] == "cancelled"))
+        self.assertTrue(wait_for(lambda: not pid_alive(proc.pid)), "yt-dlp beendet")
+
+    def test_unknown_task(self):
+        code, r = self.s.request("/api/info?id=nichtda")
+        self.assertEqual(code, 404)
+        code, _ = self.s.request("/api/info/cancel", {"task": "nichtda"})
+        self.assertEqual(code, 200)
+
+    def test_cancel_foreign_origin_rejected(self):
+        code, _ = self.s.request("/api/info/cancel", {"task": "x"}, {"Origin": "http://evil.example"})
+        self.assertEqual(code, 403)
 
     def test_empty_url(self):
         code, r = self.s.request("/api/info", {"url": "  "})

@@ -3,6 +3,7 @@ const $ = id => document.getElementById(id);
 const show = (id, on = true) => $(id).classList.toggle("hidden", !on);
 
 const POLL_MS = 800;     // Fortschritt abfragen
+const LOAD_POLL_MS = 400; // Ladefortschritt abfragen
 const RETRY_MS = 2000;   // erneut versuchen, wenn der Server nicht antwortet
 const MAX_LOG = 400;     // so viele Log-Zeilen im Browser behalten
 
@@ -145,20 +146,56 @@ function count() {
 }
 
 // ---------- Laden ----------
+// Laden läuft im Hintergrund (/api/info → Aufgabe); Fortschritt wird abgefragt, bis sie fertig ist.
+let loadId = null, loadStart = 0;  // laufende Lade-Aufgabe; Startzeit für die Zeitanzeige
 $("load").onclick = async () => {
-  const url = $("url").value.trim(); if (!url) return;
-  $("load").disabled = true; $("loadmsg").className = "mut";
-  $("loadmsg").textContent = "Lade Infos … (bei großen Playlists kann das etwas dauern)";
-  try {
-    info = await api("/api/info", {url, cookies: $("cookies").value});
-    info.url = url;
-    $("pltitle").textContent = (info.playlist ? "Playlist: " : "Video: ") + info.title;
-    show("folderwrap", info.playlist);
-    show("listcard"); show("optcard");
-    $("loadmsg").textContent = "";
-    buildTable(); applyFilter();
-  } catch (err) { $("loadmsg").className = "err"; $("loadmsg").textContent = err.message; }
-  $("load").disabled = false;
+  const url = $("url").value.trim(); if (!url || loadId) return;
+  $("load").disabled = true; $("loadmsg").textContent = "";
+  loadStart = Date.now(); showLoad({}); show("loadprog"); $("lcancel").disabled = false;
+  let r;
+  try { r = await api("/api/info", {url, cookies: $("cookies").value}); }
+  catch (err) { return loadEnd("err", err.message); }
+  loadId = r.task;
+  pollLoad(url, r.task);
+};
+async function pollLoad(url, id) {
+  if (id !== loadId) return;  // abgebrochen
+  let t;
+  try { t = await api(`/api/info?id=${id}`); } catch (err) {
+    if (err.status === 404) return loadEnd("err", err.message);
+    $("lstate").textContent = "Keine Verbindung zum Server … versuche erneut";
+    return setTimeout(() => pollLoad(url, id), RETRY_MS);
+  }
+  if (id !== loadId) return;
+  if (t.state === "running") { showLoad(t); return setTimeout(() => pollLoad(url, id), LOAD_POLL_MS); }
+  if (t.state === "cancelled") return loadEnd("mut", "Laden abgebrochen.");
+  if (t.state !== "done") return loadEnd("err", t.error || "Laden fehlgeschlagen.");
+  loadEnd();
+  info = t.result; info.url = url;
+  $("pltitle").textContent = (info.playlist ? "Playlist: " : "Video: ") + info.title;
+  show("folderwrap", info.playlist);
+  show("listcard"); show("optcard");
+  buildTable(); applyFilter();
+}
+// Zeigt den Stand: erst Seiten der Liste (Gesamtzahl unbekannt → wandernder Balken),
+// dann Eintrag x von y (Balken füllt sich).
+function showLoad(t) {
+  const known = t.total > 0;
+  $("lstate").textContent = known ? `Lese Eintrag ${t.item} von ${t.total} …`
+    : t.page ? `Lese Liste … Seite ${t.page}` : "Rufe Link ab …";
+  $("ltitle").textContent = t.title ? "Playlist: " + t.title : "";
+  $("ltime").textContent = fmt((Date.now() - loadStart) / 1000);
+  $("lbarbox").classList.toggle("indet", !known);
+  $("lbar").style.width = known ? (100 * t.item / t.total) + "%" : "0%";
+}
+function loadEnd(cls, msg) {
+  loadId = null; show("loadprog", false); $("load").disabled = false;
+  $("loadmsg").className = cls || "mut"; $("loadmsg").textContent = msg || "";
+}
+$("lcancel").onclick = async () => {
+  if (!loadId) return;
+  $("lcancel").disabled = true;
+  try { await api("/api/info/cancel", {task: loadId}); } catch (err) { loadEnd("err", err.message); }
 };
 $("url").addEventListener("keydown", e => { if (e.key === "Enter") $("load").click(); });
 $("maxdur").addEventListener("input", filterSoon);

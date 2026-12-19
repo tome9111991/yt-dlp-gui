@@ -31,8 +31,12 @@ sichtbar, Änderungen an `ytgui.py` erst nach Neustart des Servers.
 
 ## Ablauf
 
-1. **Laden:** `POST /api/info` führt `yt-dlp --flat-playlist -J` aus und liefert Titel, Länge,
-   Kanal und Vorschaubild jedes Eintrags.
+1. **Laden:** `POST /api/info` startet `yt-dlp --flat-playlist -J -v` im Hintergrund (`run_info`)
+   und gibt eine Aufgaben-ID zurück. Das JSON kommt über stdout, das Protokoll über stderr;
+   daraus liest `parse_info_line` den Fortschritt (Playlist-Titel, Seite N der Liste, Eintrag x von y).
+   Das Frontend fragt alle 400 ms `GET /api/info?id=…` ab und zeigt einen Balken (wandernd,
+   solange die Gesamtzahl unbekannt ist), die verstrichene Zeit und „Abbrechen“. Am Ende enthält
+   die Antwort `result` mit Titel, Länge, Kanal und Vorschaubild jedes Eintrags.
 2. **Auswählen:** Filter (Max. Länge, Ausschlusswörter) und Häkchen laufen nur im Browser.
    Von Hand gesetzte Häkchen bleiben bei Filteränderungen erhalten; „Filter neu anwenden“
    verwirft sie. Ein Klick auf die Zeile setzt/entfernt das Häkchen. Ein Klick auf „#“, „Titel“
@@ -51,7 +55,9 @@ sichtbar, Änderungen an `ytgui.py` erst nach Neustart des Servers.
 |---------|-------------------|-----------------------------------------------|
 | GET     | `/`, `/<datei>`   | Dateien aus `static/`                         |
 | GET     | `/api/config`     | Standard-Zielordner                           |
-| POST    | `/api/info`       | `{url, cookies}` → Playlist-/Video-Infos      |
+| POST    | `/api/info`       | `{url, cookies}` → `{task}`, lädt Playlist-/Video-Infos im Hintergrund |
+| GET     | `/api/info?id=…`  | Stand `{state, title, page, item, total}`; fertig mit `result`, Fehler mit `error` |
+| POST    | `/api/info/cancel`| `{task}` → Laden abbrechen                    |
 | POST    | `/api/dirs`       | `{path}` → Unterordner für die Ordnerauswahl (`path`, `wanted`, `parent`, `home`, `dirs`) |
 | POST    | `/api/mkdir`      | `{parent, name}` → legt Ordner an, Antwort wie `/api/dirs` für `parent` |
 | POST    | `/api/download`   | `{url, playlist, indices, format, outdir, folder, archive, cookies}` → `{job}` |
@@ -61,7 +67,7 @@ sichtbar, Änderungen an `ytgui.py` erst nach Neustart des Servers.
 
 Der Server lauscht nur auf `127.0.0.1` und akzeptiert nur den Host `127.0.0.1`/`localhost`
 (Schutz gegen DNS-Rebinding). POST-Anfragen nur von der eigenen Seite (Origin-Prüfung).
-Abbrechen und Strg+C beenden yt-dlp samt ffmpeg. Es werden höchstens 20 Jobs gemerkt.
+Abbrechen und Strg+C beenden yt-dlp samt ffmpeg. Es werden höchstens 20 Jobs und 5 Lade-Aufgaben gemerkt.
 
 ## Anpassen
 
@@ -119,13 +125,13 @@ Alles nur mit der Python-Standardbibliothek; es wird nichts aus dem Internet gel
 
 | Datei                    | Was                                                           | Dauer |
 |--------------------------|---------------------------------------------------------------|-------|
-| `tests/test_ytgui.py`    | Reine Funktionen: `build_cmd`, `parse_line`, `job_status`, `list_dirs`, `new_dir_path` … | < 1 s |
-| `tests/test_server.py`   | HTTP-API, statische Dateien, Host/Origin-Schutz, Download, Abbrechen (inkl. ffmpeg-Kindprozess), Aufräumen alter Jobs | ~4 s |
-| `tests/test_ui.py`       | Oberfläche in headless Firefox: Filter/Häkchen, Sortieren, Ordnerauswahl, Download, Wiederaufnahme nach Neuladen, Abbrechen, Server weg | ~8 s, nur mit `YTGUI_UI=1` |
+| `tests/test_ytgui.py`    | Reine Funktionen: `build_cmd`, `parse_line`, `parse_info_line`, `job_status`, `list_dirs`, `new_dir_path` … | < 1 s |
+| `tests/test_server.py`   | HTTP-API, statische Dateien, Host/Origin-Schutz, Laden mit Fortschritt und Abbrechen, Download, Abbrechen (inkl. ffmpeg-Kindprozess), Aufräumen alter Jobs | ~4 s |
+| `tests/test_ui.py`       | Oberfläche in headless Firefox: Ladefortschritt, Filter/Häkchen, Sortieren, Ordnerauswahl, Download, Wiederaufnahme nach Neuladen, Abbrechen, Server weg | ~8 s, nur mit `YTGUI_UI=1` |
 
 Hilfsdateien:
 - `tests/fake_yt_dlp.py`: ersetzt yt-dlp in den Tests. Gibt eine Test-Playlist bzw. typische
-  Download-Ausgabe aus; Verhalten per `FAKE_YTDLP=fast|slow|error`.
+  Download-Ausgabe aus (mit `-v` auch das Lade-Protokoll); Verhalten per `FAKE_YTDLP=fast|slow|error`.
 - `tests/helpers.py`: startet den Server im Testprozess auf freiem Port, mit Fake-yt-dlp und
   temporärem Zielordner (`~/Downloads` wird nie angefasst).
 - `tests/marionette.py`: steuert Firefox über dessen eingebaute Fernsteuerung (kein Selenium nötig).

@@ -24,6 +24,14 @@
       <input type="text" id="url" placeholder="Link zu Video oder Playlist einfügen" aria-label="Link" autofocus>
       <button class="sec" id="load">Laden</button>
     </div>
+    <div id="loadprog" class="hidden" aria-live="polite">
+      <div class="lhead">
+        <span id="lstate">Rufe Link ab …</span>
+        <span class="mut"><span id="ltime"></span><button class="link" id="lcancel">Abbrechen</button></span>
+      </div>
+      <div class="bar" id="lbarbox"><div id="lbar"></div></div>
+      <div class="mut" id="ltitle"></div>
+    </div>
     <div id="loadmsg" class="mut"></div>
   </section>
 

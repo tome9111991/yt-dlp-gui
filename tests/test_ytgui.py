@@ -126,6 +126,39 @@ class ParseLine(unittest.TestCase):
         self.assertEqual((self.job["errors"], self.job["skipped"]), (1, 1))
 
 
+class ParseInfoLine(unittest.TestCase):
+    """Zeilen wie von echtem `yt-dlp --flat-playlist -J -v` (Stand 2026.12)."""
+
+    def feed(self, *lines):
+        task = {"title": "", "page": 0, "item": 0, "total": 0}
+        for line in lines:
+            ytgui.parse_info_line(task, line)
+        return task
+
+    def test_playlist(self):
+        t = self.feed("[youtube:tab] PLx: Downloading webpage",
+                      "[download] Downloading playlist: Popular Music Videos",
+                      "[youtube:tab] PLx page 1: Downloading API JSON",
+                      "[youtube:tab] PLx page 2: Downloading API JSON")
+        self.assertEqual((t["title"], t["page"], t["total"]), ("Popular Music Videos", 2, 0))
+        t = self.feed("[youtube:tab] Playlist Popular Music Videos: Downloading 182 items of 182")
+        self.assertEqual(t["total"], 182)
+        t = self.feed("[download] Downloading item 17 of 182")
+        self.assertEqual((t["item"], t["total"]), (17, 182))
+
+    def test_unknown_total(self):
+        t = self.feed("[download] Downloading item 5 of ?")
+        self.assertEqual((t["item"], t["total"]), (5, 0))
+
+    def test_title_with_colon(self):
+        t = self.feed("[download] Downloading playlist: Mix: Best of 2026")
+        self.assertEqual(t["title"], "Mix: Best of 2026")
+
+    def test_other_lines_ignored(self):
+        t = self.feed("[youtube] abc: Downloading webpage", "WARNING: irgendwas", "ERROR: kaputt")
+        self.assertEqual(t, {"title": "", "page": 0, "item": 0, "total": 0})
+
+
 class JobStatus(unittest.TestCase):
     def test_incremental_log(self):
         job = {"state": "running", "log": ["a", "b", "c"], "nlog": 3, "proc": object()}

@@ -55,6 +55,16 @@ input[type=checkbox] { accent-color:var(--acc); width:16px; height:16px; margin:
 .urlbar { display:flex; gap:10px; }
 #url { flex:1; min-width:0; font-size:16px; padding:12px 14px; }
 #loadmsg { margin-top:10px; }
+/* Ladefortschritt unter dem Link-Feld */
+#loadprog { margin-top:14px; }
+.lhead { display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin-bottom:8px; font-size:14px; }
+#lstate { font-variant-numeric:tabular-nums; }
+#ltime { font-variant-numeric:tabular-nums; margin-right:14px; }
+#ltitle { margin-top:8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#ltitle:empty { display:none; }
+/* Gesamtzahl noch unbekannt: wandernder Balken statt Prozent */
+.bar.indet > div { width:30% !important; animation:indet 1.3s ease-in-out infinite; }
+@keyframes indet { from { transform:translateX(-100%); } to { transform:translateX(335%); } }
 #loadmsg:empty { display:none; }
 .pathbar { display:flex; gap:10px; }
 .pathbar input { flex:1; min-width:0; }
@@ -148,4 +158,5 @@ pre { margin:10px 0 0; padding:12px 14px; max-height:260px; overflow:auto; white
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition:none !important; }
+  .bar.indet > div { animation:none; width:100% !important; opacity:.35; }
 }

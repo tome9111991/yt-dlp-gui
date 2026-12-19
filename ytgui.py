@@ -15,6 +15,7 @@ Aufbau:
 """
 import json
 import os
+import re
 import shlex
 import signal
 import shutil
@@ -23,6 +24,7 @@ import sys
 import threading
 import uuid
 import webbrowser
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -69,6 +71,8 @@ jobs = {}
 jobs_lock = threading.Lock()
 MAX_JOBS = 20      # so viele Jobs merken, ältere fertige werden verworfen
 MAX_LOG = 400      # so viele Log-Zeilen pro Job behalten
+infos = {}          # Lade-Aufgaben (Playlist-Infos), gleiche Sperre wie jobs
+MAX_INFOS = 5
 # Zeilen dieser yt-dlp-Nachbearbeitungsschritte → Phase "Verarbeite" statt Prozentanzeige
 POSTPROC_TAGS = ("[ExtractAudio]", "[Merger]", "[EmbedThumbnail]", "[Metadata]",
                  "[ThumbnailsConvertor]", "[VideoConvertor]", "[VideoRemuxer]", "[Fixup")
@@ -91,16 +95,40 @@ def last_error(stderr: str) -> str:
     return (errs or lines or ["Unbekannter Fehler von yt-dlp"])[-1]
 
 
-def fetch_info(url: str, cookies: str) -> dict:
-    cmd = [YTDLP, "--flat-playlist", "-J", "--no-warnings"]
+def info_cmd(url: str, cookies: str) -> list:
+    """yt-dlp-Befehl zum Laden der Infos. -J schreibt das JSON nach stdout; -v schickt
+    trotzdem das Protokoll nach stderr, daraus liest parse_info_line den Fortschritt."""
+    cmd = [YTDLP, "--flat-playlist", "-J", "-v", "--no-warnings"]
     if cookies:
         cmd += ["--cookies-from-browser", cookies]
-    cmd += ["--", url]
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-    if p.returncode != 0 or not p.stdout.strip():
-        raise RuntimeError(last_error(p.stderr))
-    data = json.loads(p.stdout)
+    return cmd + ["--", url]
 
+
+PAGE_RE = re.compile(r" page (\d+): Downloading")
+ITEM_RE = re.compile(r"^\[download\] Downloading item (\d+) of (\d+|\?)")
+ITEMS_RE = re.compile(r": Downloading (\d+) items")
+
+
+def parse_info_line(task: dict, line: str):
+    """Liest aus einer stderr-Zeile von `yt-dlp -J -v` den Lade-Fortschritt.
+
+    Ablauf bei einer Playlist: Titel → Seiten der Liste (je ca. 30–100 Einträge) →
+    Einträge einzeln durchgehen („item x of y“). Erst ab da ist die Gesamtzahl bekannt.
+    """
+    if line.startswith("[download] Downloading playlist: "):
+        task["title"] = line.split(": ", 1)[1].strip()
+    elif m := PAGE_RE.search(line):
+        task["page"] = int(m.group(1))
+    elif m := ITEM_RE.match(line):
+        task["item"] = int(m.group(1))
+        if m.group(2) != "?":
+            task["total"] = int(m.group(2))
+    elif m := ITEMS_RE.search(line):
+        task["total"] = int(m.group(1))
+
+
+def parse_info(data: dict) -> dict:
+    """Macht aus dem JSON von `yt-dlp --flat-playlist -J` die Liste fürs Frontend."""
     def thumb(e) -> str:
         # YouTube: kleines Vorschaubild (320x180) direkt über die Video-ID
         vid = e.get("id")
@@ -130,6 +158,59 @@ def fetch_info(url: str, cookies: str) -> dict:
         entries = [entry(i, e) for i, e in enumerate(data.get("entries") or [], 1) if e]
         return {"playlist": True, "title": data.get("title") or "Playlist", "entries": entries}
     return {"playlist": False, "title": data.get("title") or "", "entries": [entry(1, data)]}
+
+
+def run_info(task: dict, cmd: list):
+    """Lädt die Infos im Hintergrund; Fortschritt und Ergebnis landen in `task`."""
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, bufsize=1, errors="replace",
+                                start_new_session=hasattr(os, "killpg"))
+    except Exception as e:  # noqa: BLE001
+        task.update(state="error", error=str(e))
+        return
+    task["proc"] = proc
+    if task.get("cancel"):
+        stop_proc(proc)
+    out = []  # stdout (das JSON) parallel lesen, sonst kann die Pipe volllaufen
+    reader = threading.Thread(target=lambda: out.append(proc.stdout.read()), daemon=True)
+    reader.start()
+    tail = deque(maxlen=50)  # letzte Zeilen für die Fehlermeldung
+    with proc.stderr:
+        for raw in proc.stderr:
+            line = raw.rstrip()
+            if line and not line.startswith("[debug]"):
+                tail.append(line)
+                parse_info_line(task, line)
+    reader.join()
+    proc.stdout.close()
+    rc = proc.wait()
+    stdout = out[0] if out else ""
+    if task.get("cancel"):
+        task.update(state="cancelled")
+    elif rc != 0 or not stdout.strip():
+        task.update(state="error", error=last_error("\n".join(tail)))
+    else:
+        try:
+            task.update(state="done", result=parse_info(json.loads(stdout)))
+        except (ValueError, AttributeError):
+            task.update(state="error", error="Antwort von yt-dlp nicht lesbar.")
+
+
+def start_info(url: str, cookies: str) -> str:
+    tid = uuid.uuid4().hex[:10]
+    task = {"state": "running", "title": "", "page": 0, "item": 0, "total": 0}
+    with jobs_lock:
+        done = [k for k, t in infos.items() if t["state"] != "running"]
+        for k in done[:max(0, len(infos) + 1 - MAX_INFOS)]:
+            del infos[k]
+        infos[tid] = task
+    threading.Thread(target=run_info, args=(task, info_cmd(url, cookies)), daemon=True).start()
+    return tid
+
+
+def info_status(task: dict) -> dict:
+    return {k: v for k, v in task.items() if k not in ("proc", "cancel")}
 
 
 def output_dir(o: dict) -> Path:
@@ -248,6 +329,15 @@ def stop_proc(proc: subprocess.Popen):
         pass
 
 
+def stop_all():
+    """Beendet alle laufenden Downloads und Lade-Aufgaben (eigene Prozessgruppen)."""
+    for job in list(jobs.values()) + list(infos.values()):
+        if job["state"] == "running":
+            job["cancel"] = True
+            if job.get("proc"):
+                stop_proc(job["proc"])
+
+
 def run_job(job: dict, cmd: list):
     try:
         # Eigene Prozessgruppe, damit Abbrechen auch ffmpeg erwischt
@@ -360,6 +450,11 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 since = 0
             self.send_json(job_status(job, since))
+        elif u.path == "/api/info":
+            task = infos.get(q.get("id", ""))
+            if not task:
+                return self.send_json({"error": "Laden unbekannt (Server neu gestartet?)"}, 404)
+            self.send_json(info_status(task))
         elif u.path == "/api/active":
             running = [jid for jid, j in jobs.items() if j["state"] == "running"]
             self.send_json({"job": running[-1] if running else None})
@@ -380,7 +475,14 @@ class Handler(BaseHTTPRequestHandler):
                 cookies = b.get("cookies") or ""
                 if cookies not in COOKIE_BROWSERS:
                     raise ValueError("Unbekannter Browser.")
-                self.send_json(fetch_info(url, cookies))
+                self.send_json({"task": start_info(url, cookies)})
+            elif self.path == "/api/info/cancel":
+                task = infos.get(b.get("task"))
+                if task and task["state"] == "running":
+                    task["cancel"] = True
+                    if task.get("proc"):
+                        stop_proc(task["proc"])
+                self.send_json({"ok": True})
             elif self.path == "/api/dirs":
                 self.send_json(list_dirs(b.get("path") or ""))
             elif self.path == "/api/mkdir":
@@ -434,11 +536,7 @@ def main():
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
-        # Laufende Downloads mit beenden (sie laufen in eigener Prozessgruppe)
-        for job in list(jobs.values()):
-            if job["state"] == "running" and job.get("proc"):
-                job["cancel"] = True
-                stop_proc(job["proc"])
+        stop_all()
         print("\nBeendet.")
 
 

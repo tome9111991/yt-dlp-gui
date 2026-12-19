@@ -26,16 +26,14 @@ class Server:
         ytgui.YTDLP = str(FAKE)
         ytgui.DEFAULT_DIR = str(Path(self.tmp.name) / "default")  # nie ~/Downloads anfassen
         ytgui.jobs.clear()
+        ytgui.infos.clear()
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), ytgui.Handler)
         ytgui.PORT = self.srv.server_address[1]  # Host-/Origin-Prüfung auf diesen Port
         self.base = f"http://127.0.0.1:{ytgui.PORT}"
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
     def stop(self):
-        for job in list(ytgui.jobs.values()):
-            if job["state"] == "running" and job.get("proc"):
-                job["cancel"] = True
-                ytgui.stop_proc(job["proc"])
+        ytgui.stop_all()
         self.srv.shutdown()
         self.srv.server_close()
         self.tmp.cleanup()
@@ -51,6 +49,19 @@ class Server:
                 return r.status, json.loads(r.read())
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"{}")
+
+    def load(self, url, timeout=10, **opts):
+        """Lädt Infos wie das Frontend (starten, abfragen) und gibt den Endstatus zurück."""
+        code, r = self.request("/api/info", {"url": url, **opts})
+        if code != 200:
+            return code, r
+        end = time.time() + timeout
+        while time.time() < end:
+            code, st = self.request(f"/api/info?id={r['task']}")
+            if st.get("state") != "running":
+                return code, st
+            time.sleep(0.05)
+        raise TimeoutError("Laden läuft noch")
 
     def start(self, **opts):
         """Startet einen Download und gibt die Job-ID zurück."""

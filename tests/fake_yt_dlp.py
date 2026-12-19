@@ -2,7 +2,8 @@
 """Fake yt-dlp für Tests: ahmt die Ausgabe nach, ohne etwas herunterzuladen.
 
 Steuerung über Umgebungsvariablen:
-  FAKE_YTDLP  fast (Standard) | slow | error
+  FAKE_YTDLP  fast (Standard) | slow | error  (slow: beim Info-Abruf langsamer Fortschritt,
+              danach hängt er; beim Download hängt er nach der ersten Datei)
   FAKE_ARGS   Datei, in die die Aufruf-Argumente als JSON geschrieben werden
   FAKE_CHILD  Datei, in die im Modus "slow" die PID eines Kindprozesses (wie ffmpeg) kommt
 """
@@ -39,11 +40,30 @@ mode = os.environ.get("FAKE_YTDLP", "fast")
 if os.environ.get("FAKE_ARGS"):
     Path(os.environ["FAKE_ARGS"]).write_text(json.dumps(args))
 
-if "-J" in args:  # Info-Abruf
+if "-J" in args:  # Info-Abruf; mit -v Protokoll wie yt-dlp nach stderr
+    def log(line, pause=0.0):
+        if "-v" in args:
+            print(line, file=sys.stderr, flush=True)
+        time.sleep(pause)
+    slow = mode == "slow"  # langsam: zum Beobachten und Abbrechen
+    log("[debug] Command-line config: " + json.dumps(args))
+    log("[youtube:tab] Extracting URL: " + args[-1])
     if mode == "error":
         print("WARNING: irgendwas\nERROR: [youtube] abc: Video unavailable", file=sys.stderr)
         sys.exit(1)
-    print(json.dumps(VIDEO if "video" in args[-1] else PLAYLIST))
+    if "video" in args[-1]:
+        print(json.dumps(VIDEO))
+        sys.exit(0)
+    log("[download] Downloading playlist: " + PLAYLIST["title"])
+    for page in (1, 2, 3):
+        log(f"[youtube:tab] PLtest page {page}: Downloading API JSON", 0.4 if slow else 0)
+    n = len(PLAYLIST["entries"])
+    log(f"[youtube:tab] Playlist {PLAYLIST['title']}: Downloading {n} items of {n}")
+    for i in range(1, n + 1):
+        log(f"[download] Downloading item {i} of {n}", 0.4 if slow else 0)
+    if slow:
+        time.sleep(300)
+    print(json.dumps(PLAYLIST))
     sys.exit(0)
 
 if mode == "error":
