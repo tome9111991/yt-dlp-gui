@@ -124,6 +124,50 @@ class UI(unittest.TestCase):
         finally:
             shutil.rmtree(out, ignore_errors=True)
 
+    def test_2b_folder_picker(self):
+        self.load_playlist()
+        base = tempfile.mkdtemp(prefix="ytgui-dirs-")
+        try:
+            for name in ("Musik", "Videos"):
+                (Path(base) / name).mkdir()
+            self.ff.js(f"$('outdir').value = {base + '/fehlt'!r}; $('browse').click()")
+            self.assertTrue(self.ff.wait("$('dirdlg').open && $('dirlist').textContent.includes('Musik')"))
+            self.assertIn("noch nicht", self.text("dirmsg"), "fehlender Ordner wird angekündigt")
+            self.shot("ui-ordnerwahl")
+
+            self.ff.js("[...$('dirlist').querySelectorAll('button')].find(b => b.textContent === 'Musik').click()")
+            self.assertTrue(self.ff.wait(f"$('dirpath').value === {base + '/Musik'!r}"))
+            self.assertIn("Keine Unterordner", self.text("dirlist"))
+            self.ff.js("$('dirup').click()")
+            self.assertTrue(self.ff.wait(f"$('dirpath').value === {base!r}"))
+
+            # Neuer Ordner im gerade gezeigten Ordner
+            self.ff.js("$('dirnewbtn').click()")
+            self.assertTrue(self.ff.js("return document.activeElement === $('dirname')"), "Namensfeld hat Fokus")
+            self.ff.js("$('dirname').value = 'Musik'; $('dirmake').click()")
+            self.assertTrue(self.ff.wait("$('dirmsg').textContent.includes('gibt es schon')"))
+            self.ff.js("$('dirname').value = 'Neu'; $('dirname').dispatchEvent("
+                       "new KeyboardEvent('keydown', {key: 'Enter'}))")
+            self.assertTrue(self.ff.wait("$('dirmsg').textContent === '„Neu“ angelegt.'"))
+            self.assertTrue((Path(base) / "Neu").is_dir())
+            self.assertEqual(self.ff.js("return $('dirpath').value"), base, "bleibt im aktuellen Ordner")
+            self.assertEqual(self.ff.js("return document.activeElement.textContent"), "Neu", "neuer Ordner markiert")
+            self.assertTrue(self.ff.js("return $('dirnew').classList.contains('hidden')"), "Namensfeld zu")
+            self.shot("ui-neuer-ordner")
+
+            self.ff.js("$('dircancel').click()")
+            self.assertEqual(self.ff.js("return $('outdir').value"), base + "/fehlt", "Abbrechen ändert nichts")
+            self.ff.js("$('browse').click()")
+            self.assertTrue(self.ff.wait("$('dirdlg').open && $('dirlist').textContent.includes('Videos')"))
+            self.ff.js("[...$('dirlist').querySelectorAll('button')].find(b => b.textContent === 'Videos').click()")
+            self.assertTrue(self.ff.wait(f"$('dirpath').value === {base + '/Videos'!r}"))
+            self.ff.js("$('dirok').click()")
+            self.assertFalse(self.ff.js("return $('dirdlg').open"))
+            self.assertEqual(self.ff.js("return $('outdir').value"), base + "/Videos")
+            self.assertEqual(self.ff.js("return JSON.parse(localStorage.ytgui).outdir"), base + "/Videos", "gemerkt")
+        finally:
+            shutil.rmtree(base, ignore_errors=True)
+
     def test_3_resume_after_reload_and_cancel(self):
         with tempfile.TemporaryDirectory() as d:
             child_file = Path(d) / "child.pid"

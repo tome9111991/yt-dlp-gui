@@ -136,6 +136,38 @@ def output_dir(o: dict) -> Path:
     return Path(o.get("outdir") or DEFAULT_DIR).expanduser()
 
 
+def list_dirs(path: str) -> dict:
+    """Unterordner von `path` für die Ordnerauswahl (nur lesen, ohne Nebeneffekte).
+
+    Gibt es `path` (noch) nicht, wird der nächste vorhandene übergeordnete Ordner gezeigt
+    (`path` im Ergebnis); `wanted` ist dann der gewünschte, noch fehlende Ordner.
+    Versteckte Ordner (mit Punkt) werden ausgelassen.
+    """
+    wanted = p = Path(os.path.abspath(Path(path or DEFAULT_DIR).expanduser()))
+    while not p.is_dir() and p != p.parent:
+        p = p.parent
+    try:
+        dirs = sorted((c.name for c in p.iterdir()
+                       if not c.name.startswith(".") and c.is_dir()), key=str.casefold)
+    except OSError:
+        raise ValueError(f"Kein Zugriff auf {p}") from None
+    return {"path": str(p), "wanted": str(wanted), "parent": str(p.parent) if p != p.parent else None,
+            "home": str(Path.home()), "dirs": dirs}
+
+
+def new_dir_path(parent: str, name: str) -> Path:
+    """Prüft den Namen für „Neuer Ordner“ und gibt den vollen Pfad zurück (legt nichts an)."""
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("Bitte einen Namen eingeben.")
+    if name in (".", "..") or "/" in name or os.sep in name or "\0" in name:
+        raise ValueError("Ungültiger Ordnername.")
+    p = Path(parent or "").expanduser()
+    if not p.is_absolute() or not p.is_dir():
+        raise ValueError("Übergeordneter Ordner nicht gefunden.")
+    return p / name
+
+
 def build_cmd(o: dict) -> list:
     """Baut den yt-dlp-Befehl aus den Optionen des Frontends (ohne Nebeneffekte)."""
     url = (o.get("url") or "").strip()
@@ -349,6 +381,17 @@ class Handler(BaseHTTPRequestHandler):
                 if cookies not in COOKIE_BROWSERS:
                     raise ValueError("Unbekannter Browser.")
                 self.send_json(fetch_info(url, cookies))
+            elif self.path == "/api/dirs":
+                self.send_json(list_dirs(b.get("path") or ""))
+            elif self.path == "/api/mkdir":
+                p = new_dir_path(b.get("parent"), b.get("name"))
+                try:
+                    p.mkdir()
+                except FileExistsError:
+                    raise ValueError(f"„{p.name}“ gibt es schon.") from None
+                except OSError as e:
+                    raise ValueError(f"Ordner konnte nicht angelegt werden: {e.strerror}") from None
+                self.send_json(list_dirs(str(p.parent)))  # im aktuellen Ordner bleiben
             elif self.path == "/api/download":
                 if (b.get("cookies") or "") not in COOKIE_BROWSERS:
                     raise ValueError("Unbekannter Browser.")

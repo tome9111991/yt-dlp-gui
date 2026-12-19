@@ -52,6 +52,8 @@ sichtbar, Änderungen an `ytgui.py` erst nach Neustart des Servers.
 | GET     | `/`, `/<datei>`   | Dateien aus `static/`                         |
 | GET     | `/api/config`     | Standard-Zielordner                           |
 | POST    | `/api/info`       | `{url, cookies}` → Playlist-/Video-Infos      |
+| POST    | `/api/dirs`       | `{path}` → Unterordner für die Ordnerauswahl (`path`, `wanted`, `parent`, `home`, `dirs`) |
+| POST    | `/api/mkdir`      | `{parent, name}` → legt Ordner an, Antwort wie `/api/dirs` für `parent` |
 | POST    | `/api/download`   | `{url, playlist, indices, format, outdir, folder, archive, cookies}` → `{job}` |
 | GET     | `/api/job?id=…&since=n` | Status, Prozent, Phase; Log ab Zeile n  |
 | GET     | `/api/active`     | ID des laufenden Downloads oder `null`        |
@@ -117,9 +119,9 @@ Alles nur mit der Python-Standardbibliothek; es wird nichts aus dem Internet gel
 
 | Datei                    | Was                                                           | Dauer |
 |--------------------------|---------------------------------------------------------------|-------|
-| `tests/test_ytgui.py`    | Reine Funktionen: `build_cmd`, `parse_line`, `job_status` …  | < 1 s |
+| `tests/test_ytgui.py`    | Reine Funktionen: `build_cmd`, `parse_line`, `job_status`, `list_dirs`, `new_dir_path` … | < 1 s |
 | `tests/test_server.py`   | HTTP-API, statische Dateien, Host/Origin-Schutz, Download, Abbrechen (inkl. ffmpeg-Kindprozess), Aufräumen alter Jobs | ~4 s |
-| `tests/test_ui.py`       | Oberfläche in headless Firefox: Filter/Häkchen, Sortieren, Download, Wiederaufnahme nach Neuladen, Abbrechen, Server weg | ~8 s, nur mit `YTGUI_UI=1` |
+| `tests/test_ui.py`       | Oberfläche in headless Firefox: Filter/Häkchen, Sortieren, Ordnerauswahl, Download, Wiederaufnahme nach Neuladen, Abbrechen, Server weg | ~8 s, nur mit `YTGUI_UI=1` |
 
 Hilfsdateien:
 - `tests/fake_yt_dlp.py`: ersetzt yt-dlp in den Tests. Gibt eine Test-Playlist bzw. typische

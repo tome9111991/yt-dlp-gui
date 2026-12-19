@@ -37,7 +37,7 @@ h2 { margin:0; font-size:19px; line-height:1.3; font-weight:600; letter-spacing:
 .grow { flex:1; min-width:240px; }
 
 /* ---------- Eingaben ---------- */
-label.f { display:flex; flex-direction:column; gap:6px; font-size:13px; color:var(--mut); }
+.f { display:flex; flex-direction:column; gap:6px; font-size:13px; color:var(--mut); }
 input[type=text], input[type=number], select {
   font:inherit; font-size:14.5px; color:var(--fg); background:var(--field);
   border:1px solid var(--line); border-radius:8px; padding:9px 12px;
@@ -56,6 +56,8 @@ input[type=checkbox] { accent-color:var(--acc); width:16px; height:16px; margin:
 #url { flex:1; min-width:0; font-size:16px; padding:12px 14px; }
 #loadmsg { margin-top:10px; }
 #loadmsg:empty { display:none; }
+.pathbar { display:flex; gap:10px; }
+.pathbar input { flex:1; min-width:0; }
 
 /* ---------- Tasten ---------- */
 button { font:inherit; font-size:14.5px; cursor:pointer; border-radius:8px; color:var(--fg); }
@@ -101,6 +103,32 @@ tr.off td.t { color:var(--mut); text-decoration:line-through; text-decoration-co
 tr.off td.th img { opacity:.35; filter:grayscale(1); }
 .tag { display:inline-block; margin-left:8px; padding:0 6px; border:1px solid var(--line); border-radius:4px;
        font-size:12px; color:var(--mut); text-decoration:none; vertical-align:1px; }
+
+/* ---------- Ordnerauswahl ---------- */
+dialog { width:min(560px, calc(100vw - 32px)); padding:24px; color:var(--fg); background:var(--bg);
+  border:1px solid var(--line); border-radius:12px; box-shadow:0 12px 40px rgb(0 0 0 / .18); }
+dialog::backdrop { background:rgb(0 0 0 / .35); }
+.dirnav { display:flex; gap:8px; margin:16px 0 12px; }
+.dirnav button { padding:9px 12px; }
+#dirpath { flex:1; min-width:0; font-family:var(--mono); font-size:13.5px; }
+#dirlist { list-style:none; margin:0; padding:0; height:min(46vh, 360px); overflow:auto;
+  border-top:1px solid var(--line); border-bottom:1px solid var(--line); }
+#dirlist button { display:block; width:100%; padding:8px 10px; text-align:left; background:none; border:0;
+  border-radius:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#dirlist li + li button { border-top:1px solid var(--line); }
+#dirlist button:hover, #dirlist button:focus-visible { background:var(--hover); }
+#dirlist button:focus-visible { outline-offset:-2px; }
+#dirlist button.new { font-weight:600; }
+#dirlist button.new::before { color:var(--acc); }
+#dirlist button::before { content:"▸"; display:inline-block; width:1.4em; color:var(--mut); }
+#dirlist .empty { padding:10px; color:var(--mut); font-size:13.5px; }
+#dirmsg { margin-top:10px; }
+#dirmsg:empty { display:none; }
+.dirfoot { display:flex; align-items:center; gap:10px; margin-top:18px; }
+.dirfoot .grow0 { flex:1; }
+.dirnew { display:flex; gap:10px; margin-top:12px; }
+#dirname { flex:1; min-width:0; }
+.dirfoot button.go { margin-top:0; padding:9px 18px; font-size:14.5px; }
 
 /* ---------- Fortschritt ---------- */
 #pstate { font-size:16px; font-weight:600; }

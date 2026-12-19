@@ -65,8 +65,12 @@
           <option value="audio_mp3">Nur Audio – MP3</option>
           <option value="audio_orig">Nur Audio – Originalformat (m4a/opus)</option>
         </select></label>
-      <label class="f grow">Zielordner
-        <input type="text" id="outdir"></label>
+      <div class="f grow"><label for="outdir">Zielordner</label>
+        <div class="pathbar">
+          <input type="text" id="outdir">
+          <button class="sec" id="browse">Durchsuchen …</button>
+        </div>
+      </div>
     </div>
     <div class="row checks">
       <label class="chk" id="folderwrap"><input type="checkbox" id="folder" checked> Unterordner mit Playlist-Name und Nummerierung</label>
@@ -98,6 +102,28 @@
     <details id="logbox"><summary>Log anzeigen</summary><pre id="log"></pre></details>
   </section>
 </main>
+
+<!-- Ordnerauswahl: Unterordner kommen von /api/dirs -->
+<dialog id="dirdlg" aria-labelledby="dirtitle">
+  <h2 id="dirtitle">Zielordner wählen</h2>
+  <div class="dirnav">
+    <button class="sec" id="dirup" title="Übergeordneter Ordner">↑</button>
+    <button class="sec" id="dirhome" title="Persönlicher Ordner">⌂</button>
+    <input type="text" id="dirpath" aria-label="Pfad" spellcheck="false">
+  </div>
+  <ul id="dirlist"></ul>
+  <div class="dirnew hidden" id="dirnew">
+    <input type="text" id="dirname" aria-label="Name des neuen Ordners" placeholder="Name des neuen Ordners" spellcheck="false">
+    <button class="sec" id="dirmake">Anlegen</button>
+  </div>
+  <div id="dirmsg" class="mut"></div>
+  <div class="dirfoot">
+    <button class="link" id="dirnewbtn">+ Neuer Ordner</button>
+    <span class="grow0"></span>
+    <button class="sec" id="dircancel">Abbrechen</button>
+    <button class="go" id="dirok">Diesen Ordner wählen</button>
+  </div>
+</dialog>
 
 <script src="app.js"></script>
 </body>

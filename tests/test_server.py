@@ -63,6 +63,17 @@ class Security(ServerTest):
         code, _ = self.s.request("/api/info", {"url": "x"}, {"Origin": self.s.base})
         self.assertEqual(code, 200)
 
+    def test_dirs_foreign_origin_rejected(self):
+        code, r = self.s.request("/api/dirs", {"path": "/"}, {"Origin": "http://evil.example"})
+        self.assertEqual((code, r["error"]), (403, "forbidden"))
+
+    def test_mkdir_foreign_origin_rejected(self):
+        target = Path(self.s.tmp.name) / "fremd"
+        code, _ = self.s.request("/api/mkdir", {"parent": self.s.tmp.name, "name": "fremd"},
+                                 {"Origin": "http://evil.example"})
+        self.assertEqual(code, 403)
+        self.assertFalse(target.exists())
+
     def test_unknown_browser_rejected(self):
         for path in ("/api/info", "/api/download"):
             with self.subTest(path=path):
@@ -102,6 +113,36 @@ class Info(ServerTest):
     def test_empty_url(self):
         code, r = self.s.request("/api/info", {"url": "  "})
         self.assertEqual((code, r["error"]), (400, "Bitte einen Link eingeben."))
+
+
+class Dirs(ServerTest):
+    def test_dirs(self):
+        base = Path(self.s.tmp.name)
+        (base / "ordner").mkdir(exist_ok=True)
+        code, r = self.s.request("/api/dirs", {"path": str(base)})
+        self.assertEqual(code, 200)
+        self.assertIn("ordner", r["dirs"])
+        self.assertEqual(r["path"], str(base))
+
+    def test_default_is_default_dir(self):
+        code, r = self.s.request("/api/dirs", {})
+        self.assertEqual((code, r["wanted"]), (200, ytgui.DEFAULT_DIR))
+        self.assertFalse(Path(ytgui.DEFAULT_DIR).exists(), "wird nicht angelegt")
+
+
+    def test_mkdir(self):
+        base = self.s.tmp.name
+        code, r = self.s.request("/api/mkdir", {"parent": base, "name": "Hörbücher"})
+        self.assertEqual(code, 200)
+        self.assertTrue((Path(base) / "Hörbücher").is_dir())
+        self.assertEqual(r["path"], base, "bleibt im aktuellen Ordner")
+        self.assertIn("Hörbücher", r["dirs"])
+
+        code, r = self.s.request("/api/mkdir", {"parent": base, "name": "Hörbücher"})
+        self.assertEqual((code, r["error"]), (400, "„Hörbücher“ gibt es schon."))
+        code, r = self.s.request("/api/mkdir", {"parent": base, "name": "../raus"})
+        self.assertEqual((code, r["error"]), (400, "Ungültiger Ordnername."))
+        self.assertFalse((Path(base).parent / "raus").exists())
 
 
 class Download(ServerTest):

@@ -188,6 +188,86 @@ $("cancel").onclick = async () => {
   $("cancel").disabled = false;
 };
 
+// ---------- Ordnerauswahl ----------
+// Zeigt die Unterordner (vom Backend) zum Durchklicken; „Diesen Ordner wählen“ übernimmt den Pfad.
+let dir = null, dirSeq = 0;  // aktuell gezeigter Ordner; Zähler gegen veraltete Antworten
+async function dirGo(path) {
+  const seq = ++dirSeq;
+  $("dirmsg").className = "mut"; $("dirmsg").textContent = "";
+  let r;
+  try { r = await api("/api/dirs", {path}); } catch (err) {
+    if (seq !== dirSeq) return;
+    $("dirmsg").className = "err"; $("dirmsg").textContent = err.message; return;
+  }
+  if (seq !== dirSeq) return;
+  dirShow(r);
+}
+// Zeigt eine Antwort von /api/dirs bzw. /api/mkdir; `mark` = Name eines frisch angelegten Ordners
+function dirShow(r, mark) {
+  dir = r;
+  $("dirpath").value = r.wanted;
+  $("dirup").disabled = !r.parent;
+  if (r.wanted !== r.path) $("dirmsg").textContent = "Diesen Ordner gibt es noch nicht – er wird beim Herunterladen angelegt.";
+  const items = r.dirs.map(name => {
+    const li = document.createElement("li"), b = document.createElement("button");
+    b.textContent = name;
+    if (name === mark) b.classList.add("new");
+    b.onclick = () => dirGo(r.path.replace(/\/+$/, "") + "/" + name);
+    li.appendChild(b); return li;
+  });
+  if (!items.length) {
+    const li = document.createElement("li"); li.className = "empty"; li.textContent = "Keine Unterordner";
+    items.push(li);
+  }
+  $("dirlist").replaceChildren(...items);
+  $("dirlist").scrollTop = 0;
+  const added = $("dirlist").querySelector("button.new");
+  if (added) {
+    added.scrollIntoView({block: "nearest"}); added.focus();
+    $("dirmsg").textContent = `„${mark}“ angelegt.`;
+  }
+}
+$("browse").onclick = () => {
+  $("dirlist").replaceChildren(); showNewDir(false);
+  dirGo($("outdir").value); $("dirdlg").showModal();
+};
+$("dirup").onclick = () => dir?.parent && dirGo(dir.parent);
+$("dirhome").onclick = () => dirGo(dir?.home || "~");
+$("dirpath").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); dirGo($("dirpath").value); } });
+$("dircancel").onclick = () => $("dirdlg").close();
+
+// Neuer Ordner: wird im gerade gezeigten Ordner angelegt; man bleibt dort, der neue wird markiert
+function showNewDir(on) {
+  show("dirnew", on); show("dirnewbtn", !on);
+  if (on) { $("dirname").value = ""; $("dirname").focus(); }
+}
+$("dirnewbtn").onclick = () => showNewDir(true);
+$("dirmake").onclick = async () => {
+  if (!dir) return;
+  const name = $("dirname").value.trim(); if (!name) return $("dirname").focus();
+  $("dirmake").disabled = true;
+  try {
+    const r = await api("/api/mkdir", {parent: dir.path, name});
+    ++dirSeq;  // noch laufendes Laden eines Ordners verwerfen
+    showNewDir(false);
+    $("dirmsg").className = "mut";
+    dirShow(r, name);
+  } catch (err) { $("dirmsg").className = "err"; $("dirmsg").textContent = err.message; }
+  $("dirmake").disabled = false;
+};
+$("dirname").addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); $("dirmake").click(); }
+});
+// Esc schließt erst das Namensfeld, nicht gleich den ganzen Dialog
+$("dirdlg").addEventListener("cancel", e => {
+  if (!$("dirnew").classList.contains("hidden")) { e.preventDefault(); showNewDir(false); }
+});
+$("dirok").onclick = () => {
+  const path = $("dirpath").value.trim();
+  if (path) { $("outdir").value = path; saveSettings(); }
+  $("dirdlg").close();
+};
+
 // Fortschritt eines Jobs anzeigen und abfragen, bis er fertig ist
 function watch(id) {
   jobId = id; logLines = []; logSeen = 0;
