@@ -1,7 +1,24 @@
 # yt-dlp GUI
 
-Kleine lokale Web-Oberfläche für [yt-dlp](https://github.com/yt-dlp/yt-dlp): Link einfügen,
-Videos einer Playlist auswählen/filtern, Format wählen, herunterladen.
+Kleine lokale Web-Oberfläche für [yt-dlp](https://github.com/yt-dlp/yt-dlp). Läuft im Browser,
+nur auf dem eigenen Rechner.
+
+- **Link zu einem Video oder einer Playlist einfügen**, „Laden“ zeigt Titel, Länge, Kanal und Vorschaubild.
+- **Playlist auswählen:** nach Länge und Wörtern im Titel filtern (z.B. „live“), sortieren, Häkchen
+  von Hand setzen.
+- **Format:** Sonos-MP3 mit Cover, MP3, Originalton, Video in bester Qualität, max. 1080p/720p oder
+  für WhatsApp/Handy (H.264, wird bei Bedarf umgewandelt).
+- **Zielordner** wählen oder neu anlegen, auf Wunsch mit Unterordner je Playlist; schon geladene
+  Videos werden übersprungen.
+- **Fortschritt** mit Abbrechen; Cookies aus dem Browser für private Playlists.
+- **yt-dlp, deno und ffmpeg** werden geprüft und lassen sich in der Oberfläche installieren und aktualisieren.
+
+<p align="center">
+  <img src="docs/screenshot-hell.png" width="49%" alt="Oberfläche hell: Playlist mit Filtern und laufendem Download">
+  <img src="docs/screenshot-dunkel.png" width="49%" alt="Oberfläche dunkel: Playlist mit Filtern und laufendem Download">
+</p>
+
+Hell- und Dunkelmodus richten sich nach der Einstellung des Systems.
 
 ## Start
 
@@ -10,10 +27,13 @@ python3 ~/yt-dlp-gui/ytgui.py              # öffnet http://127.0.0.1:8765 im Br
 python3 ~/yt-dlp-gui/ytgui.py --no-browser # nur Server starten
 ```
 
+Unter Windows: `py ytgui.py` im Projektordner.
+
 Beenden mit `Strg+C`.
 
 **Voraussetzungen:** Python 3.8+ (nur Standardbibliothek), yt-dlp (neuere Version mit `-t`-Presets),
-deno (braucht yt-dlp für YouTube), ffmpeg (für MP3/Konvertierung), aktueller Browser.
+deno (braucht yt-dlp für YouTube), ffmpeg mit ffprobe (für MP3, Cover, Zusammenfügen von Bild und Ton
+und die Umwandlung für WhatsApp), aktueller Browser.
 Fehlen yt-dlp, deno oder ffmpeg, lassen sie sich oben rechts in der Oberfläche installieren
 (ffmpeg nur unter Windows und Linux; unter macOS z.B. `brew install ffmpeg`).
 
@@ -26,13 +46,14 @@ backend/tasks.py    Ablage der Hintergrundaufgaben (Downloads, Laden), Prozesse 
 backend/tools.py    yt-dlp, deno und ffmpeg: prüfen, installieren, aktualisieren
 backend/info.py     Infos zu Link/Playlist laden (mit Fortschritt)
 backend/download.py Download: yt-dlp-Befehl bauen, ausführen, Ausgabe auswerten
-backend/folders.py  Ordnerauswahl: Unterordner auflisten, neuen Ordner anlegen
+backend/folders.py  Zielordner, Ordnerauswahl: Unterordner auflisten, neuen Ordner anlegen
 backend/server.py   HTTP-Server: JSON-API und statische Dateien aus static/
 static/index.html   Frontend: Seitenstruktur
 static/style.css    Frontend: Aussehen (hell/dunkel automatisch)
 static/app.js       Frontend: Logik im Browser (Filter, Auswahl, Fortschritt)
 static/favicon.svg  Logo als Tab-Symbol (dasselbe Logo steht eingebettet im Kopf von index.html)
 tests/              Tests (Unit, Server, Browser), siehe Abschnitt „Tests“
+docs/               Screenshots für diese README (erzeugt von tests/make_screenshots.py)
 AGENTS.md           Regeln für KI-Assistenten (Kurzfassung der Richtlinien unten)
 CLAUDE.md, GEMINI.md  binden nur AGENTS.md ein (für Claude Code bzw. Gemini CLI)
 ```
@@ -91,8 +112,8 @@ damit Änderungen zur Laufzeit überall ankommen – die Tests setzen z.B. `conf
 | POST    | `/api/dirs`       | `{path}` → Unterordner für die Ordnerauswahl (`path`, `wanted`, `parent`, `home`, `dirs`) |
 | POST    | `/api/mkdir`      | `{parent, name}` → legt Ordner an, Antwort wie `/api/dirs` für `parent` |
 | POST    | `/api/download`   | `{url, playlist, indices, format, outdir, folder, archive, cookies}` → `{job}` |
-| GET     | `/api/job?id=…&since=n` | Status, Prozent, Phase (`download`, `post`, `convert`); Log ab Zeile n  |
-| GET     | `/api/active`     | ID des laufenden Downloads oder `null`        |
+| GET     | `/api/job?id=…&since=n` | Status, Prozent, Phase (`download`, `post`, `convert`); Log ab Zeile n (`log_full`: Log ersetzen statt anhängen) |
+| GET     | `/api/active`     | `{job}`: ID des laufenden Downloads oder `null` |
 | POST    | `/api/cancel`     | `{job}` → Download abbrechen                  |
 
 Der Server lauscht nur auf `127.0.0.1` und akzeptiert nur den Host `127.0.0.1`/`localhost`
@@ -105,6 +126,7 @@ Abbrechen und Strg+C beenden yt-dlp samt ffmpeg. Es werden höchstens 20 Jobs un
 |-------------------------------|-----------------------------------------------------------|
 | Sonos-MP3-Einstellungen       | `SONOS_BUILTIN` in `backend/config.py` (Format wie yt-dlp-Config) |
 | Weitere Formate               | `FORMATS` in `backend/config.py` **und** `<select id="format">` in `index.html` |
+| Weitere Browser für Cookies   | `COOKIE_BROWSERS` in `backend/config.py` **und** `<select id="cookies">` in `index.html` |
 | Standard-Zielordner           | `DEFAULT_DIR` in `backend/config.py`                      |
 | Installationsordner für Programme | `TOOLS_DIR` in `backend/config.py`                    |
 | Port                          | `PORT` in `backend/config.py`                             |
@@ -126,7 +148,8 @@ Einstellungen der Oberfläche (Filter, Format, Ordner …) merkt sich der Browse
 - Vor der URL immer `"--"` setzen, damit eine URL nie als Option gelesen wird.
 - Werte vom Browser prüfen (z.B. `COOKIE_BROWSERS`, `FORMATS` als feste Liste).
 - Im Frontend Text nur über `textContent` oder `esc()` einsetzen, nie roh in `innerHTML`.
-- Server nur auf `127.0.0.1` lauschen lassen. Neue POST-Routen mit `check_origin()` schützen.
+- Server nur auf `127.0.0.1` lauschen lassen. POST-Routen prüft `check_origin()` in `do_POST`;
+  neue POST-Routen also dort einhängen, nicht daran vorbei.
 
 **Python (`ytgui.py`, `backend/`)**
 - Ein Modul je Aufgabe (siehe „Aufbau“). Neue Funktion → ins passende Modul; nur für eine
@@ -134,8 +157,8 @@ Einstellungen der Oberfläche (Filter, Format, Ordner …) merkt sich der Browse
 - Logik in kleine, reine Funktionen (Eingabe → Ausgabe), z.B. `build_cmd`, `parse_line`,
   `job_status`. Nebeneffekte (Ordner anlegen, Prozesse starten) gehören in eigene Funktionen
   wie `start_job` oder `make_dir`. Neue Logik bekommt einen Test in `tests/`.
-- Fehler für den Nutzer als `ValueError`/`RuntimeError` mit verständlicher deutscher Meldung
-  werfen; der Handler gibt sie als `{"error": …}` zurück.
+- Fehler für den Nutzer als `ValueError` mit verständlicher deutscher Meldung werfen;
+  der Handler gibt sie als `{"error": …}` mit Status 400 zurück.
 - Einstellungen (Pfade, Formate, Port) in `backend/config.py`, interne Konstanten oben im jeweiligen Modul.
 
 **Frontend (`static/`)**
@@ -158,9 +181,9 @@ Alles nur mit der Python-Standardbibliothek; es wird nichts aus dem Internet gel
 
 | Datei                    | Was                                                           | Dauer |
 |--------------------------|---------------------------------------------------------------|-------|
-| `tests/test_<modul>.py`  | Reine Funktionen, je Modul eine Datei: `test_download.py` (`build_cmd`, `parse_line`, `job_status`, `convert_args`; `convert_file` mit echtem ffmpeg, falls vorhanden), `test_info.py` (`parse_info_line`), `test_tools.py` (`parse_version`, `is_newer`, `asset_name`, `sha_from_sums`), `test_folders.py` (`list_dirs`, `new_dir_path`), `test_tasks.py` (`last_error`) | < 1 s |
-| `tests/test_server.py`   | HTTP-API, Programme installieren/aktualisieren, statische Dateien, Host/Origin-Schutz, Laden mit Fortschritt und Abbrechen, Download, Abbrechen (inkl. ffmpeg-Kindprozess), Aufräumen alter Jobs | ~4 s |
-| `tests/test_ui.py`       | Oberfläche in headless Firefox: Programmanzeige mit Installieren/Aktualisieren, Ladefortschritt, Filter/Häkchen, Sortieren, Ordnerauswahl, Download, Wiederaufnahme nach Neuladen, Abbrechen, Server weg | ~8 s, nur mit `YTGUI_UI=1` |
+| `tests/test_<modul>.py`  | Reine Funktionen, je Modul eine Datei: `test_download.py` (`build_cmd`, `parse_line`, `job_status`, `convert_args`; `convert_file` mit echtem ffmpeg, falls vorhanden), `test_info.py` (`info_cmd`, `parse_info_line`), `test_tools.py` (`parse_version`, `version_from_url`, `is_newer`, `asset_name`, `sha_from_sums`), `test_folders.py` (`list_dirs`, `new_dir_path`), `test_tasks.py` (`last_error`, `stop_proc` beendet auch Kindprozesse) | ~1 s |
+| `tests/test_server.py`   | HTTP-API, Programme installieren/aktualisieren, statische Dateien, Host/Origin-Schutz, Laden mit Fortschritt und Abbrechen, Download, Umwandeln für WhatsApp, Abbrechen (inkl. ffmpeg-Kindprozess), Aufräumen alter Jobs | ~6 s |
+| `tests/test_ui.py`       | Oberfläche in headless Firefox: Programmanzeige mit Installieren/Aktualisieren, Ladefortschritt, Filter/Häkchen, Sortieren, Ordnerauswahl, Download (auch Startfehler und Umwandeln), Wiederaufnahme nach Neuladen, Abbrechen, Server weg | ~15 s, nur mit `YTGUI_UI=1` |
 
 Hilfsdateien:
 - `tests/fake_yt_dlp.py`: ersetzt yt-dlp in den Tests. Gibt eine Test-Playlist bzw. typische
@@ -173,6 +196,8 @@ Hilfsdateien:
 - `tests/marionette.py`: steuert Firefox über dessen eingebaute Fernsteuerung (kein Selenium nötig).
 
 Screenshots der Browser-Tests: `YTGUI_SHOTS=/ordner YTGUI_UI=1 python3 -m unittest discover -s tests`.
+Screenshots für die README neu erzeugen (nach Änderungen am Aussehen): `python3 tests/make_screenshots.py`
+(erfundene Demo-Playlist, Fake-Programme, schreibt `docs/screenshot-hell.png` und `-dunkel.png`).
 
 **Neuer Test?** Reine Logik → `test_<modul>.py` des Moduls. Neue API-Route oder neues yt-dlp-Verhalten →
 `test_server.py` (ggf. `fake_yt_dlp.py` um die passende Ausgabe erweitern). Neue Bedienung → `test_ui.py`.
@@ -183,7 +208,7 @@ Tipp: Einen behobenen Bug kurz wieder einbauen und prüfen, dass ein Test fehlsc
 - Es läuft immer nur ein Download gleichzeitig pro Browserfenster.
 - Fortschritt wird pro Datei angezeigt, nicht für die ganze Playlist (dafür „Video x von y“).
 - Jobs liegen nur im Speicher: Nach einem Neustart des Servers sind sie weg.
-- Windows: Installieren/Aktualisieren und Pfade dafür sind vorbereitet, die GUI als Ganzes ist
-  dort aber noch nicht getestet (z.B. Ordnerauswahl mit Laufwerken, Strg+C).
+- Windows: Die Ordnerauswahl zeigt keine Laufwerke an. Für ein anderes Laufwerk den Pfad oben
+  im Dialog eintippen (z.B. `D:\`) und Enter drücken.
 - „Aktualisieren“ für yt-dlp klappt nur bei der eigenständigen Programmdatei; bei einer
   pip-Installation meldet yt-dlp, dass man pip benutzen soll (wird so angezeigt).
