@@ -12,31 +12,33 @@
 
 * { box-sizing:border-box; }
 body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 var(--sans); -webkit-font-smoothing:antialiased; }
-main { max-width:840px; margin:0 auto; padding:56px 24px 96px; }
+main { max-width:840px; margin:0 auto; padding:40px 24px 96px; }
 .hidden { display:none !important; }
 .mut { color:var(--mut); font-size:13.5px; }
 .err { color:var(--err); }
 
-/* oben ausgerichtet: eine Meldung unter den Programmen soll Logo und Titel nicht verschieben */
-header { display:flex; flex-wrap:wrap; align-items:flex-start; gap:14px; margin-bottom:28px; }
-.logo { width:44px; height:44px; flex:none; margin-top:3px; }
+header { display:flex; align-items:center; gap:14px; margin-bottom:28px; }
+.logo { width:44px; height:44px; flex:none; }
 .logo rect { fill:var(--acc); }
 .logo path { fill:none; stroke:var(--acc-ink); stroke-width:3; stroke-linecap:round; stroke-linejoin:round; }
 h1 { margin:0; font-size:24px; line-height:1.2; font-weight:700; letter-spacing:-.015em; }
 header p { margin:2px 0 0; }
-/* Installierte Programme oben rechts: Punkt neutral, Update da → orange, fehlt → rot */
-.tools { margin-left:auto; text-align:right; font-size:12.5px; color:var(--mut); font-variant-numeric:tabular-nums; }
-#tools { display:flex; flex-direction:column; align-items:flex-end; gap:2px; }
-.tool { display:flex; align-items:baseline; gap:8px; white-space:nowrap; }
+
+/* Schmale Leiste ganz oben, rechtsbündig, mit den Programmen: Punkt neutral, Update da → orange, fehlt → rot */
+.toolbar { background:var(--field); border-bottom:1px solid var(--line);
+  font-size:11.5px; line-height:1.4; color:var(--mut); font-variant-numeric:tabular-nums; }
+.toolbar .inner { max-width:840px; margin:0 auto; padding:4px 24px; text-align:right; }
+#tools { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:2px 18px; }
+.tool { display:flex; align-items:baseline; gap:6px; white-space:nowrap; }
 .tool .name { cursor:default; }
-.tool .name::before { content:""; display:inline-block; width:6px; height:6px; margin-right:7px;
+.tool .name::before { content:""; display:inline-block; width:5px; height:5px; margin-right:6px;
   border-radius:50%; background:var(--mut); vertical-align:1px; }
 .tool.upd .name::before { background:var(--acc); }
 .tool.miss .name { color:var(--err); }
 .tool.miss .name::before { background:var(--err); }
 .tool .new, .tool .busy { color:var(--fg); }
-.tool button.link { padding:0; font-size:12.5px; color:var(--fg); text-decoration:underline; text-underline-offset:3px; }
-#toolmsg { margin-top:4px; max-width:340px; font-size:12.5px; }
+.tool button.link { padding:0; font-size:11.5px; color:var(--fg); text-decoration:underline; text-underline-offset:3px; }
+#toolmsg { margin-top:2px; }
 #toolmsg:empty { display:none; }
 
 /* Abschnitte nur durch Abstand und eine feine Linie getrennt */
@@ -173,7 +175,8 @@ pre { margin:10px 0 0; padding:12px 14px; max-height:260px; overflow:auto; white
       font:12px/1.55 var(--mono); color:var(--mut); background:var(--field); border-radius:8px; }
 
 @media (max-width: 600px) {
-  main { padding:32px 16px 64px; }
+  main { padding:28px 16px 64px; }
+  .toolbar .inner { padding:4px 16px; }
   td.th, th.th { display:none; }
   button.go { width:100%; }
 }

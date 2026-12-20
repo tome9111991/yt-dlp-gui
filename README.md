@@ -34,7 +34,7 @@ Beenden mit `Strg+C`.
 **Voraussetzungen:** Python 3.8+ (nur Standardbibliothek), yt-dlp (neuere Version mit `-t`-Presets),
 deno (braucht yt-dlp für YouTube), ffmpeg mit ffprobe (für MP3, Cover, Zusammenfügen von Bild und Ton
 und die Umwandlung für WhatsApp), aktueller Browser.
-Fehlen yt-dlp, deno oder ffmpeg, lassen sie sich oben rechts in der Oberfläche installieren
+Fehlen yt-dlp, deno oder ffmpeg, lassen sie sich in der Leiste ganz oben in der Oberfläche installieren
 (ffmpeg nur unter Windows und Linux; unter macOS z.B. `brew install ffmpeg`).
 
 ## Aufbau
@@ -89,7 +89,7 @@ damit Änderungen zur Laufzeit überall ankommen – die Tests setzen z.B. `conf
    nur neue Log-Zeilen. Ist der Server weg, erscheint ein Hinweis und es wird weiter versucht.
    Nach Neuladen der Seite holt sie sich einen laufenden Download über `/api/active` zurück.
 
-5. **Programme (oben rechts):** Zeigt, ob yt-dlp, deno und ffmpeg da sind, und ihre Version. Beim Start
+5. **Programme (Leiste ganz oben):** Zeigt, ob yt-dlp, deno und ffmpeg da sind, und ihre Version. Beim Start
    fragt der Server einmal bei GitHub die neuesten Versionen von yt-dlp und deno ab (`check_latest`);
    ist eine neuere da, erscheint „Aktualisieren“ (`yt-dlp -U` bzw. `deno upgrade`). Fehlt ein Programm,
    lädt „Installieren“ die fertige Datei aus dem offiziellen GitHub-Release, prüft die SHA-256-Prüfsumme
