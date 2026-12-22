@@ -200,6 +200,62 @@ class Convert(unittest.TestCase):
         self.assertTrue(download.parse_ffmpeg_line(job, "[libx264 @ 0x1] broken frame", 10))
 
 
+class LockedFile(unittest.TestCase):
+    """Datei gesperrt (Windows: Virenscanner, Player): Fehler melden, der Job darf nicht hängen bleiben."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name).resolve()
+        self.src = self.dir / "a.webm"
+        self.src.write_text("Original")
+        self.files = self.dir / "liste.txt"
+        self.files.write_text(f"{self.src}\n", encoding="utf-8")
+        self.job = {"state": "running", "log": [], "nlog": 0, "percent": 0.0}
+        info = {"streams": [stream(0, "video", "vp9", "yuv420p")], "format": {"duration": "1"}}
+        for p in (mock.patch.object(download, "probe", return_value=info),
+                  mock.patch.object(download, "run_proc", side_effect=self.fake_proc)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def fake_proc(self, job, cmd, handle):
+        if cmd[0] == config.FFMPEG:
+            Path(cmd[-1]).write_text("umgewandelt")
+        return 0
+
+    def test_target_locked(self):
+        with mock.patch.object(download.os, "replace", side_effect=PermissionError(13, "gesperrt")):
+            download.run_job(self.job, ["yt-dlp"], str(self.files))
+        self.assertEqual((self.job["state"], self.job["errors"]), ("error", 1))
+        self.assertIn("a.webm", self.job["log"][-1])
+        self.assertIn("gesperrt", self.job["log"][-1])
+        self.assertEqual([p.name for p in self.dir.iterdir()], ["a.webm"], "Original bleibt, keine Reste")
+
+    def test_original_locked(self):
+        unlink = Path.unlink
+
+        def locked(path, *a, **kw):
+            if path == self.src:
+                raise PermissionError(13, "gesperrt")
+            return unlink(path, *a, **kw)
+
+        with mock.patch.object(Path, "unlink", locked):
+            download.run_job(self.job, ["yt-dlp"], str(self.files))
+        self.assertEqual((self.job["state"], self.job["errors"]), ("error", 1))
+        self.assertEqual((self.dir / "a.mp4").read_text(), "umgewandelt")
+
+    def test_file_list_locked(self):
+        with mock.patch.object(download, "convert_files"), \
+                mock.patch.object(Path, "unlink", side_effect=PermissionError(13, "gesperrt")):
+            download.run_job(self.job, ["yt-dlp"], str(self.files))
+        self.assertEqual(self.job["state"], "done")
+
+    def test_unexpected_error_ends_job(self):
+        with mock.patch.object(download, "convert_files", side_effect=RuntimeError("kaputt")):
+            download.run_job(self.job, ["yt-dlp"], str(self.files))
+        self.assertEqual((self.job["state"], self.job["message"]), ("error", "kaputt"))
+
+
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg fehlt")
 class ConvertFile(unittest.TestCase):
     """Mit echtem ffmpeg: Testvideo erzeugen (kein Internet) und umwandeln."""

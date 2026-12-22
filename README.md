@@ -31,7 +31,9 @@ Unter Windows: `py ytgui.py` im Projektordner.
 
 Beenden mit `Strg+C`. Läuft die Oberfläche schon, öffnet ein zweiter Start nur die Seite im Browser.
 
-**Voraussetzungen:** Python 3.8+ (nur Standardbibliothek), yt-dlp (neuere Version mit `-t`-Presets),
+**Voraussetzungen:** Python 3.8+ für die Oberfläche (nur Standardbibliothek), yt-dlp
+(neuere Version mit `-t`-Presets; die eigenständige Programmdatei bringt ihr Python mit, per pip braucht
+yt-dlp selbst Python 3.11+),
 deno (braucht yt-dlp für YouTube), ffmpeg mit ffprobe (für MP3, Cover, Zusammenfügen von Bild und Ton
 und die Umwandlung für WhatsApp), aktueller Browser.
 Fehlen yt-dlp, deno oder ffmpeg, lassen sie sich in der Leiste ganz oben in der Oberfläche installieren
@@ -215,5 +217,7 @@ Tipp: Einen behobenen Bug kurz wieder einbauen und prüfen, dass ein Test fehlsc
 - Jobs liegen nur im Speicher: Nach einem Neustart des Servers sind sie weg.
 - Windows: Die Ordnerauswahl zeigt keine Laufwerke an. Für ein anderes Laufwerk den Pfad oben
   im Dialog eintippen (z.B. `D:\`) und Enter drücken.
+- Windows: Cookies aus Chrome, Edge und anderen Chromium-Browsern kann yt-dlp meist nicht lesen
+  (Verschlüsselung des Browsers) – Firefox nehmen.
 - „Aktualisieren“ für yt-dlp klappt nur bei der eigenständigen Programmdatei; bei einer
   pip-Installation meldet yt-dlp, dass man pip benutzen soll (wird so angezeigt).

@@ -6,6 +6,7 @@ import shlex
 import subprocess
 import tempfile
 import threading
+from contextlib import suppress
 from pathlib import Path
 
 from . import config, tasks
@@ -214,13 +215,18 @@ def convert_file(job: dict, path: Path):
     except OSError:
         rc = "ffmpeg fehlt – oben rechts auf „Installieren“ klicken."
     if rc == 0 and not job.get("cancel"):
-        os.replace(tmp, target)
-        if target != path:
-            path.unlink(missing_ok=True)
-        job["current"] = target.name
-        add_log(job, f"{CONVERT_TAG} Fertig: {target.name}")
-        return
-    tmp.unlink(missing_ok=True)
+        try:
+            os.replace(tmp, target)
+            if target != path:
+                path.unlink(missing_ok=True)
+        except OSError as e:  # Windows: Datei noch von Virenscanner oder Player geöffnet
+            rc = f"Kein Zugriff – ist die Datei noch geöffnet? ({e.strerror})"
+        else:
+            job["current"] = target.name
+            add_log(job, f"{CONVERT_TAG} Fertig: {target.name}")
+            return
+    with suppress(OSError):
+        tmp.unlink(missing_ok=True)
     if not job.get("cancel"):
         convert_error(job, f"{path.name}: {rc if isinstance(rc, str) else 'ffmpeg ist fehlgeschlagen.'}")
 
@@ -242,14 +248,15 @@ def run_job(job: dict, cmd: list, files=None):
     try:
         try:
             rc = run_proc(job, cmd, lambda line: parse_line(job, line))
-        except Exception as e:  # noqa: BLE001
+            if files and not job.get("cancel"):
+                convert_files(job, files)
+        except Exception as e:  # noqa: BLE001 – der Job muss immer enden, sonst steht er ewig auf „läuft“
             job.update(state="error", message=str(e))
             return
-        if files and not job.get("cancel"):
-            convert_files(job, files)
     finally:
         if files:
-            Path(files).unlink(missing_ok=True)
+            with suppress(OSError):
+                Path(files).unlink(missing_ok=True)
     if job.get("cancel"):
         job.update(state="cancelled", message="Abgebrochen.")
     elif rc == 0 and not job.get("errors"):
