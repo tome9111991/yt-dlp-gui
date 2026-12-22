@@ -29,7 +29,7 @@ python3 ~/yt-dlp-gui/ytgui.py --no-browser # nur Server starten
 
 Unter Windows: `py ytgui.py` im Projektordner.
 
-Beenden mit `Strg+C`.
+Beenden mit `Strg+C`. Läuft die Oberfläche schon, öffnet ein zweiter Start nur die Seite im Browser.
 
 **Voraussetzungen:** Python 3.8+ (nur Standardbibliothek), yt-dlp (neuere Version mit `-t`-Presets),
 deno (braucht yt-dlp für YouTube), ffmpeg mit ffprobe (für MP3, Cover, Zusammenfügen von Bild und Ton
@@ -80,6 +80,11 @@ damit Änderungen zur Laufzeit überall ankommen – die Tests setzen z.B. `conf
 3. **Download:** `POST /api/download` baut den yt-dlp-Befehl (`build_cmd`) und startet ihn in
    einem Thread (`run_job`, eigene Prozessgruppe). Jede Ausgabezeile wertet `parse_line` aus
    (Fortschritt, Phase Download/Verarbeiten, aktuelle Datei, Fehler, übersprungen).
+   **Dateinamen:** `Titel [ID].ext`, im Playlist-Unterordner `001 - Titel.ext`; lange Titel werden gekürzt.
+   Die ID verhindert, dass bei zwei Videos mit gleichem Titel eines fehlt.
+   **Beste Qualität** nimmt die höchste Auflösung; über 1080p ist das bei YouTube VP9 oder AV1, was
+   ältere Geräte evtl. nicht abspielen – dann „max. 1080p“ nehmen (bevorzugt H.264).
+   Eine eigene yt-dlp-Config (`~/.config/yt-dlp/config`) wird nicht benutzt (`--ignore-config`).
    **WhatsApp/Handy** (`CONVERT_FORMATS` in `config.py`): `-t mp4` nimmt H.264 nur, wenn die Seite
    es anbietet; sonst steckt z.B. VP9 in der MP4, und WhatsApp lehnt sie ab. Daher schreibt yt-dlp
    die fertigen Dateien in eine Liste (`--print-to-file after_move:filepath`), danach prüft
@@ -181,8 +186,8 @@ Alles nur mit der Python-Standardbibliothek; es wird nichts aus dem Internet gel
 
 | Datei                    | Was                                                           | Dauer |
 |--------------------------|---------------------------------------------------------------|-------|
-| `tests/test_<modul>.py`  | Reine Funktionen, je Modul eine Datei: `test_download.py` (`build_cmd`, `parse_line`, `job_status`, `convert_args`; `convert_file` mit echtem ffmpeg, falls vorhanden), `test_info.py` (`info_cmd`, `parse_info_line`), `test_tools.py` (`parse_version`, `version_from_url`, `is_newer`, `asset_name`, `sha_from_sums`), `test_folders.py` (`list_dirs`, `new_dir_path`), `test_tasks.py` (`last_error`, `stop_proc` beendet auch Kindprozesse) | ~1 s |
-| `tests/test_server.py`   | HTTP-API, Programme installieren/aktualisieren, statische Dateien, Host/Origin-Schutz, Laden mit Fortschritt und Abbrechen, Download, Umwandeln für WhatsApp, Abbrechen (inkl. ffmpeg-Kindprozess), Aufräumen alter Jobs | ~6 s |
+| `tests/test_<modul>.py`  | Reine Funktionen, je Modul eine Datei: `test_download.py` (`build_cmd`, `parse_line`, `job_status`, `convert_args`; `convert_file` mit echtem ffmpeg sowie Formatauswahl und Dateinamen mit echtem yt-dlp, falls vorhanden), `test_info.py` (`info_cmd`, `parse_info_line`), `test_tools.py` (`parse_version`, `version_from_url`, `is_newer`, `asset_name`, `sha_from_sums`), `test_folders.py` (`list_dirs`, `new_dir_path`), `test_tasks.py` (`last_error`, `stop_proc` beendet auch Kindprozesse) | ~1 s |
+| `tests/test_server.py`   | HTTP-API, Programme installieren/aktualisieren, statische Dateien, Start bei belegtem Port, Host/Origin-Schutz, Laden mit Fortschritt und Abbrechen, Download, Umwandeln für WhatsApp, Abbrechen (inkl. ffmpeg-Kindprozess), Aufräumen alter Jobs | ~6 s |
 | `tests/test_ui.py`       | Oberfläche in headless Firefox: Programmanzeige mit Installieren/Aktualisieren, Ladefortschritt, Filter/Häkchen, Sortieren, Ordnerauswahl, Download (auch Startfehler und Umwandeln), Wiederaufnahme nach Neuladen, Abbrechen, Server weg | ~15 s, nur mit `YTGUI_UI=1` |
 
 Hilfsdateien:

@@ -46,7 +46,8 @@ SONOS_BUILTIN = r'''
 FORMATS = {
     # Sonos: Einstellungen aus SONOS_BUILTIN (siehe download.sonos_args); -o/-P der GUI haben Vorrang
     "sonos": None,
-    "video_best": ["-t", "mp4"],
+    # -t mp4 nimmt sonst H.264 vor höherer Auflösung (YouTube: dann höchstens 1080p statt 4K)
+    "video_best": ["-t", "mp4", "-S", "res,fps"],
     "video_1080": ["-t", "mp4", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b"],
     "video_720": ["-t", "mp4", "-f", "bv*[height<=720]+ba/b[height<=720]/b"],
     # WhatsApp/Handy: H.264 bevorzugt (-t mp4); gibt es keins, wandelt download.convert_file um

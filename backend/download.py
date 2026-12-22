@@ -16,6 +16,10 @@ MAX_LOG = 400      # so viele Log-Zeilen pro Job behalten
 # Zeilen dieser yt-dlp-Nachbearbeitungsschritte → Phase "Verarbeite" statt Prozentanzeige
 POSTPROC_TAGS = ("[ExtractAudio]", "[Merger]", "[EmbedThumbnail]", "[Metadata]",
                  "[ThumbnailsConvertor]", "[VideoConvertor]", "[VideoRemuxer]", "[Fixup")
+# Dateinamen: Titel auf 150 Bytes gekürzt (B), sonst „File name too long“ (erlaubt sind meist 255, yt-dlp und
+# convert_file hängen noch Endungen an). Mit ID, sonst fehlt bei gleichem Titel das zweite Video.
+NAME_SINGLE = "%(title).150B [%(id).40B].%(ext)s"
+NAME_IN_FOLDER = "%(playlist_title).150B/%(playlist_index)03d - %(title).150B.%(ext)s"
 CONVERT_TAG = "[Umwandeln]"          # Log-Zeilen beim Umwandeln für WhatsApp/Handy
 FFMPEG_PROGRESS = re.compile(r"^\w+=\S*$")  # Zeilen von ffmpeg -progress (nicht ins Log)
 
@@ -34,16 +38,14 @@ def build_cmd(o: dict) -> list:
     outdir = output_dir(o)
 
     # --encoding utf-8: unter Windows schreibt yt-dlp in eine Pipe sonst in der Codepage (Umlaute kaputt)
-    cmd = [config.YTDLP, "--newline", "--color", "never", "--encoding", "utf-8", "-i",
+    # --ignore-config: eine eigene yt-dlp-Config des Nutzers soll nicht hineinwirken
+    cmd = [config.YTDLP, "--ignore-config", "--newline", "--color", "never", "--encoding", "utf-8", "-i",
            "--progress-template", "download:[prog]%(progress._percent_str)s",
            "-P", str(outdir)]
     cmd += fmt
 
     if o.get("playlist"):
-        if o.get("folder", True):
-            cmd += ["-o", "%(playlist_title)s/%(playlist_index)03d - %(title)s.%(ext)s"]
-        else:
-            cmd += ["-o", "%(title)s.%(ext)s"]
+        cmd += ["-o", NAME_IN_FOLDER if o.get("folder", True) else NAME_SINGLE]
         try:
             indices = sorted({int(i) for i in o.get("indices") or []})
         except (TypeError, ValueError):
@@ -54,7 +56,7 @@ def build_cmd(o: dict) -> list:
             raise ValueError("Ungültige Auswahl.")
         cmd += ["--yes-playlist", "-I", ",".join(map(str, indices))]
     else:
-        cmd += ["--no-playlist", "-o", "%(title)s.%(ext)s"]
+        cmd += ["--no-playlist", "-o", NAME_SINGLE]
 
     if o.get("archive"):
         cmd += ["--download-archive", str(outdir / "archiv.txt")]

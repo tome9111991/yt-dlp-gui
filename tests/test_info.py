@@ -15,6 +15,7 @@ class InfoCmd(unittest.TestCase):
         cmd = info.info_cmd("https://x/v", "")
         self.assertEqual(cmd[cmd.index("--encoding") + 1], "utf-8")
         self.assertEqual(cmd[-2:], ["--", "https://x/v"])
+        self.assertIn("--ignore-config", cmd)
 
 
 class ParseInfoLine(unittest.TestCase):

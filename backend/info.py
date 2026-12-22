@@ -18,8 +18,10 @@ ITEMS_RE = re.compile(r": Downloading (\d+) items")
 def info_cmd(url: str, cookies: str) -> list:
     """yt-dlp-Befehl zum Laden der Infos. -J schreibt das JSON nach stdout; -v schickt
     trotzdem das Protokoll nach stderr, daraus liest parse_info_line den Fortschritt.
-    --encoding utf-8: unter Windows schreibt yt-dlp in eine Pipe sonst in der Codepage."""
-    cmd = [config.YTDLP, "--flat-playlist", "-J", "-v", "--no-warnings", "--encoding", "utf-8"]
+    --encoding utf-8: unter Windows schreibt yt-dlp in eine Pipe sonst in der Codepage.
+    --ignore-config: wie beim Download, siehe download.build_cmd."""
+    cmd = [config.YTDLP, "--ignore-config", "--flat-playlist", "-J", "-v", "--no-warnings",
+           "--encoding", "utf-8"]
     if cookies:
         cmd += ["--cookies-from-browser", cookies]
     return cmd + ["--", url]

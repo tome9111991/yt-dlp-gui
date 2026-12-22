@@ -2,6 +2,7 @@
 
 Start:  python3 -m unittest discover -s tests   (im Projektordner)
 """
+import json
 import shutil
 import subprocess
 import sys
@@ -30,7 +31,7 @@ class BuildCmd(unittest.TestCase):
         cmd = download.build_cmd({"url": "u", "format": "video_720", "playlist": True,
                                "indices": [3, 1, "2", 3]})
         self.assertEqual(cmd[cmd.index("-I") + 1], "1,2,3")
-        self.assertIn("%(playlist_title)s/", cmd[cmd.index("-o") + 1])
+        self.assertIn("%(playlist_title).150B/", cmd[cmd.index("-o") + 1])
 
     def test_invalid_indices_rejected(self):
         for bad in ([], [0], [-1], ["x"], None):
@@ -54,6 +55,52 @@ class BuildCmd(unittest.TestCase):
         d = Path("/tmp/ytgui-test-darf-nicht-existieren")
         download.build_cmd({"url": "u", "outdir": str(d)})
         self.assertFalse(d.exists())
+
+
+    def test_own_yt_dlp_config_is_ignored(self):
+        cmd = download.build_cmd({"url": "u"})
+        self.assertLess(cmd.index("--ignore-config"), cmd.index("--"))
+
+
+@unittest.skipUnless(shutil.which("yt-dlp"), "yt-dlp nicht installiert")
+class RealYtDlp(unittest.TestCase):
+    """Formatauswahl und Dateinamen mit echtem yt-dlp: nur simuliert (-s), aus einer Info-Datei, ohne Internet."""
+
+    def simulate(self, show, opts, **info):
+        def video(fid, ext, codec, height):
+            return {"format_id": fid, "url": "http://127.0.0.1:9/x", "ext": ext, "vcodec": codec, "acodec": "none",
+                    "height": height, "width": height * 16 // 9, "protocol": "https"}
+        data = {"id": "abc", "title": "T", "extractor": "x", "extractor_key": "X",
+                "webpage_url": "http://127.0.0.1:9/x", "formats": [
+                    video("h264-1080", "mp4", "avc1.640028", 1080), video("vp9-1080", "webm", "vp9", 1080),
+                    video("vp9-2160", "webm", "vp9", 2160),
+                    {"format_id": "aac", "url": "http://127.0.0.1:9/x", "ext": "m4a", "vcodec": "none",
+                     "acodec": "mp4a.40.2", "protocol": "https"}], **info}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "YTDLP", shutil.which("yt-dlp")):
+            f = Path(d) / "info.json"
+            f.write_text(json.dumps(data))
+            cmd = download.build_cmd({"url": "u", "outdir": d, **opts})
+            r = subprocess.run(cmd[:cmd.index("--")] + ["-s", "--load-info-json", str(f), "-O", show],
+                               capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def test_best_video_prefers_resolution_then_h264(self):
+        self.assertEqual(self.simulate("%(format_id)s", {"format": "video_best"}), "vp9-2160+aac")
+        self.assertEqual(self.simulate("%(format_id)s", {"format": "video_1080"}), "h264-1080+aac")
+
+    def test_same_title_gives_different_files(self):
+        names = {Path(self.simulate("filename", opts, id=i, title="Intro")).name
+                 for opts in ({}, {"playlist": True, "folder": False, "indices": [1, 2]}) for i in ("a1", "b2")}
+        self.assertEqual(names, {"Intro [a1].m4a", "Intro [b2].m4a"})
+
+    def test_long_titles_fit_into_file_name(self):
+        for opts in ({}, {"playlist": True, "indices": [1]}):
+            with self.subTest(opts=opts):
+                path = Path(self.simulate("filename", opts, title="Ж" * 300, id="i" * 200,
+                                          playlist_title="Ж" * 300, playlist_index=1))
+                for part in (path.name, path.parent.name):
+                    self.assertLessEqual(len(part.encode()), 210)  # Platz für .f137.mp4.part usw.
 
 
 class ParseLine(unittest.TestCase):

@@ -3,6 +3,8 @@
 Der Handler prüft nur die Anfrage und ruft die passende Funktion aus den anderen Modulen auf.
 """
 import json
+import urllib.request
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlsplit
 
@@ -16,6 +18,16 @@ CONTENT_TYPES = {
     ".png": "image/png",
     ".ico": "image/x-icon",
 }
+
+
+def already_running(url: str) -> bool:
+    """Läuft unter `url` schon diese Oberfläche (und nicht irgendein anderes Programm)?"""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # lokal nie über einen Proxy
+    try:
+        with opener.open(url + "/api/config", timeout=2) as r:
+            return b'"default_dir"' in r.read(10000)
+    except (OSError, HTTPException):
+        return False
 
 
 def check_cookies(b: dict) -> str:

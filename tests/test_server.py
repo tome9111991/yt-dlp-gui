@@ -2,15 +2,22 @@
 
 Läuft mit Fake-yt-dlp (tests/fake_yt_dlp.py), lädt nichts aus dem Internet.
 """
+import contextlib
 import http.client
+import io
 import json
 import os
 import shutil
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest import mock
 
 from helpers import FakeEnv, Server, config, download, pid_alive, tasks, tools, wait_for
+
+import ytgui  # erst nach helpers: das setzt den Suchpfad
 
 
 class ServerTest(unittest.TestCase):
@@ -50,6 +57,36 @@ class StaticFiles(ServerTest):
                 code, _, body = self.raw_get(path)
                 self.assertEqual(code, 404)
                 self.assertNotIn(b"import", body)
+
+
+class PortInUse(ServerTest):
+    """ytgui.main(), wenn der Port schon belegt ist."""
+
+    def start_again(self, *args):
+        """Ruft main() auf; gibt den Browser-Mock und die Ausgabe zurück."""
+        out = io.StringIO()
+        with mock.patch("ytgui.webbrowser.open") as browser, mock.patch("ytgui.signal.signal"), \
+                mock.patch.dict(os.environ), mock.patch("sys.argv", ["ytgui.py", *args]), \
+                contextlib.redirect_stdout(out):
+            ytgui.main()
+        return browser, out.getvalue()
+
+    def test_second_start_opens_running_page(self):
+        browser, out = self.start_again()
+        browser.assert_called_once_with(self.s.base)
+        self.assertIn("läuft schon", out)
+        browser, _ = self.start_again("--no-browser")
+        browser.assert_not_called()
+
+    def test_other_program_on_port_gives_clear_message(self):
+        srv = HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)  # antwortet auf alles mit einem Fehler
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        with mock.patch.object(config, "PORT", srv.server_address[1]), \
+                mock.patch.object(BaseHTTPRequestHandler, "log_message"), self.assertRaises(SystemExit) as e:
+            self.start_again()
+        self.assertIn(f"Port {srv.server_address[1]} ist nicht verfügbar", str(e.exception))
 
 
 class Security(ServerTest):
