@@ -7,7 +7,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -50,6 +53,22 @@ class BuildCmd(unittest.TestCase):
         cmd = download.build_cmd({"url": "u", "outdir": "/tmp/o", "archive": True, "cookies": "firefox"})
         self.assertEqual(cmd[cmd.index("--download-archive") + 1], "/tmp/o/archiv.txt")
         self.assertEqual(cmd[cmd.index("--cookies-from-browser") + 1], "firefox")
+
+    def test_audio_and_video_have_separate_archives(self):
+        # sonst wird das Video übersprungen, wenn es schon als MP3 geladen wurde
+        for key in config.FORMATS:
+            cmd = download.build_cmd({"url": "u", "outdir": "/tmp/o", "archive": True, "format": key})
+            name = "archiv-video.txt" if "video" in key else "archiv.txt"
+            self.assertEqual(cmd[cmd.index("--download-archive") + 1], "/tmp/o/" + name, key)
+
+    def test_album_only_for_audio_playlists(self):
+        def has_album(**o):
+            return config.ALBUM_ARGS[1] in download.build_cmd({"url": "u", "indices": [1], **o})
+        for key in ("sonos", "audio_mp3", "audio_orig"):
+            self.assertTrue(has_album(format=key, playlist=True, album=True), key)
+        self.assertFalse(has_album(format="sonos", playlist=True, album=False))
+        self.assertFalse(has_album(format="sonos", playlist=False, album=True))
+        self.assertFalse(has_album(format="video_720", playlist=True, album=True))
 
     def test_no_side_effects(self):
         d = Path("/tmp/ytgui-test-darf-nicht-existieren")
@@ -101,6 +120,55 @@ class RealYtDlp(unittest.TestCase):
                                           playlist_title="Ж" * 300, playlist_index=1))
                 for part in (path.name, path.parent.name):
                     self.assertLessEqual(len(part.encode()), 210)  # Platz für .f137.mp4.part usw.
+
+
+@unittest.skipUnless(all(map(shutil.which, ("yt-dlp", "ffmpeg", "ffprobe"))), "yt-dlp oder ffmpeg fehlt")
+class RealAlbum(unittest.TestCase):
+    """„Playlist als ein Album“ mit echtem yt-dlp und ffmpeg: Playlist von einem lokalen Server, ohne Internet."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name) / "out"
+        web = Path(tmp.name) / "web"
+        web.mkdir()
+        for name in ("eins", "zwei"):
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=1", str(web / f"{name}.mp3")],
+                           check=True)
+        (web / "index.html").write_text("<title>Meine Liste: Teil 1</title>"
+                                        "<audio src='eins.mp3'></audio><audio src='zwei.mp3'></audio>")
+
+        class Quiet(SimpleHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(web)))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        self.url = f"http://127.0.0.1:{srv.server_address[1]}/index.html"
+
+    def tags(self, **opts):
+        """Lädt die Playlist und liefert die Tags der MP3s, sortiert nach Dateiname."""
+        with mock.patch.object(config, "YTDLP", shutil.which("yt-dlp")):
+            cmd = download.build_cmd({"url": self.url, "outdir": str(self.out), "playlist": True,
+                                      "indices": [1, 2], "format": "sonos", **opts})
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        res = []
+        for f in sorted(self.out.rglob("*.mp3")):
+            r = subprocess.run(["ffprobe", "-v", "error", "-of", "json", "-show_entries", "format_tags", str(f)],
+                               capture_output=True, text=True, encoding="utf-8", check=True)
+            res.append(json.loads(r.stdout)["format"]["tags"])
+        self.assertEqual(len(res), 2)
+        return res
+
+    def test_playlist_becomes_one_album(self):
+        tags = self.tags(album=True)
+        self.assertEqual([(t["album"], t["album_artist"], t["track"]) for t in tags],
+                         [("Meine Liste: Teil 1", "Verschiedene Interpreten", n) for n in ("1", "2")])
+
+    def test_without_option_each_title_is_its_own_album(self):
+        self.assertEqual(len({t["album"] for t in self.tags()}), 2)
 
 
 class ParseLine(unittest.TestCase):

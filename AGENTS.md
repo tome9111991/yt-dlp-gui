@@ -57,6 +57,7 @@ tests/               test_<modul>.py je Modul, test_server.py (API), test_ui.py 
 ## Was zusammengehört (sonst halb fertig)
 
 - Neues Download-Format → `FORMATS` in `backend/config.py` **und** `<select id="format">` in `index.html`.
+  Videoformate müssen mit `video_` anfangen (Archiv und Häkchen „Playlist als ein Album“ hängen davon ab).
 - Neuer Cookie-Browser → `COOKIE_BROWSERS` in `config.py` **und** die Auswahl in `index.html`.
 - Neue API-Route → `server.py`, Funktion im passenden Modul, Test in `test_server.py`, README-Tabelle.
 

@@ -172,6 +172,30 @@ class UI(unittest.TestCase):
         finally:
             shutil.rmtree(out, ignore_errors=True)
 
+    def test_2a_album_option(self):
+        # „Playlist als ein Album“: nur bei Playlist + Audioformat sichtbar, wird gemerkt und mitgeschickt
+        self.load_playlist()
+        visible = "return !$('albumwrap').classList.contains('hidden')"
+        pick = "$('format').value = '%s'; $('format').dispatchEvent(new Event('change'))"
+        self.ff.js(pick % "video_720")
+        self.assertFalse(self.ff.js(visible), "nicht bei Video")
+        self.ff.js(pick % "sonos")
+        self.assertTrue(self.ff.js(visible))
+        self.ff.js("$('album').click()")
+        self.shot("ui-album")
+        out = tempfile.mkdtemp(prefix="ytgui-ui-")
+        try:
+            self.ff.js(f"$('outdir').value = {out!r}; $('go').click()")
+            self.assertTrue(self.ff.wait("$('pstate').textContent.startsWith('Fertig')"))
+            self.assertTrue(self.ff.js("return logLines[0].includes('Verschiedene Interpreten')"))
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+        self.load_playlist()
+        self.assertTrue(self.ff.js("return $('album').checked"), "nach Neuladen gemerkt")
+        self.ff.js("$('album').click(); $('url').value = 'https://example.com/video'; $('load').click()")
+        self.assertTrue(self.ff.wait("info && !info.playlist"))
+        self.assertFalse(self.ff.js(visible), "nicht bei Einzelvideo")
+
     def test_2a_download_error(self):
         # Fehler beim Starten steht unter der Taste (kein alert), Taste ist danach wieder frei
         self.load_playlist()

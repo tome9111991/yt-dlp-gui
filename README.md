@@ -9,7 +9,8 @@ nur auf dem eigenen Rechner.
 - **Format:** Sonos-MP3 mit Cover, MP3, Originalton, Video in bester Qualität, max. 1080p/720p oder
   für WhatsApp/Handy (H.264, wird bei Bedarf umgewandelt).
 - **Zielordner** wählen oder neu anlegen, auf Wunsch mit Unterordner je Playlist; schon geladene
-  Videos werden übersprungen.
+  Videos werden übersprungen (für Audio und Video getrennt).
+- **Playlist als ein Album:** gemeinsamer Albumname und Titelnummern, damit z.B. Sonos sie zusammen anzeigt.
 - **Fortschritt** mit Abbrechen; Cookies aus dem Browser für private Playlists.
 - **yt-dlp, deno und ffmpeg** werden geprüft und lassen sich in der Oberfläche installieren und aktualisieren.
 
@@ -87,6 +88,12 @@ damit Änderungen zur Laufzeit überall ankommen – die Tests setzen z.B. `conf
    **Beste Qualität** nimmt die höchste Auflösung; über 1080p ist das bei YouTube VP9 oder AV1, was
    ältere Geräte evtl. nicht abspielen – dann „max. 1080p“ nehmen (bevorzugt H.264).
    Eine eigene yt-dlp-Config (`~/.config/yt-dlp/config`) wird nicht benutzt (`--ignore-config`).
+   **Schon geladene überspringen:** Das Archiv liegt im Zielordner, für Audio `archiv.txt`, für Video
+   `archiv-video.txt`. So lässt sich ein Video erst als MP3 und später als Video laden.
+   **Playlist als ein Album** (nur Playlists und Audio, `ALBUM_ARGS` in `config.py`): Album = Name der
+   Playlist, Titelnummer = Platz in der Playlist, Albuminterpret = „Verschiedene Interpreten“ (bei
+   verschiedenen Albuminterpreten würde das Album wieder zerfallen). Der Interpret jedes Titels bleibt.
+   Gilt nur für neu geladene Dateien, übersprungene behalten ihre Tags.
    **WhatsApp/Handy** (`CONVERT_FORMATS` in `config.py`): `-t mp4` nimmt H.264 nur, wenn die Seite
    es anbietet; sonst steckt z.B. VP9 in der MP4, und WhatsApp lehnt sie ab. Daher schreibt yt-dlp
    die fertigen Dateien in eine Liste (`--print-to-file after_move:filepath`), danach prüft
@@ -118,7 +125,7 @@ damit Änderungen zur Laufzeit überall ankommen – die Tests setzen z.B. `conf
 | POST    | `/api/info/cancel`| `{task}` → Laden abbrechen                    |
 | POST    | `/api/dirs`       | `{path}` → Unterordner für die Ordnerauswahl (`path`, `wanted`, `parent`, `home`, `dirs`) |
 | POST    | `/api/mkdir`      | `{parent, name}` → legt Ordner an, Antwort wie `/api/dirs` für `parent` |
-| POST    | `/api/download`   | `{url, playlist, indices, format, outdir, folder, archive, cookies}` → `{job}` |
+| POST    | `/api/download`   | `{url, playlist, indices, format, outdir, folder, album, archive, cookies}` → `{job}` |
 | GET     | `/api/job?id=…&since=n` | Status, Prozent, Phase (`download`, `post`, `convert`); Log ab Zeile n (`log_full`: Log ersetzen statt anhängen) |
 | GET     | `/api/active`     | `{job}`: ID des laufenden Downloads oder `null` |
 | POST    | `/api/cancel`     | `{job}` → Download abbrechen                  |
@@ -132,7 +139,8 @@ Abbrechen und Strg+C beenden yt-dlp samt ffmpeg. Es werden höchstens 20 Jobs un
 | Was                           | Wo                                                        |
 |-------------------------------|-----------------------------------------------------------|
 | Sonos-MP3-Einstellungen       | `SONOS_BUILTIN` in `backend/config.py` (Format wie yt-dlp-Config) |
-| Weitere Formate               | `FORMATS` in `backend/config.py` **und** `<select id="format">` in `index.html` |
+| Weitere Formate               | `FORMATS` in `backend/config.py` **und** `<select id="format">` in `index.html`; Videoformate müssen mit `video_` anfangen |
+| Album-Tags für „Playlist als ein Album“ | `ALBUM_ARGS` in `backend/config.py` |
 | Weitere Browser für Cookies   | `COOKIE_BROWSERS` in `backend/config.py` **und** `<select id="cookies">` in `index.html` |
 | Standard-Zielordner           | `DEFAULT_DIR` in `backend/config.py`                      |
 | Installationsordner für Programme | `TOOLS_DIR` in `backend/config.py`                    |
@@ -188,9 +196,9 @@ Alles nur mit der Python-Standardbibliothek; es wird nichts aus dem Internet gel
 
 | Datei                    | Was                                                           | Dauer |
 |--------------------------|---------------------------------------------------------------|-------|
-| `tests/test_<modul>.py`  | Reine Funktionen, je Modul eine Datei: `test_download.py` (`build_cmd`, `parse_line`, `job_status`, `convert_args`; `convert_file` mit echtem ffmpeg sowie Formatauswahl und Dateinamen mit echtem yt-dlp, falls vorhanden), `test_info.py` (`info_cmd`, `parse_info_line`), `test_tools.py` (`parse_version`, `version_from_url`, `is_newer`, `asset_name`, `sha_from_sums`), `test_folders.py` (`list_dirs`, `new_dir_path`), `test_tasks.py` (`last_error`, `stop_proc` beendet auch Kindprozesse) | ~1 s |
+| `tests/test_<modul>.py`  | Reine Funktionen, je Modul eine Datei: `test_download.py` (`build_cmd`, `parse_line`, `job_status`, `convert_args`; `convert_file` mit echtem ffmpeg sowie Formatauswahl, Dateinamen und Album-Tags mit echtem yt-dlp, falls vorhanden), `test_info.py` (`info_cmd`, `parse_info_line`), `test_tools.py` (`parse_version`, `version_from_url`, `is_newer`, `asset_name`, `sha_from_sums`), `test_folders.py` (`list_dirs`, `new_dir_path`), `test_tasks.py` (`last_error`, `stop_proc` beendet auch Kindprozesse) | ~15 s, ohne yt-dlp ~1 s |
 | `tests/test_server.py`   | HTTP-API, Programme installieren/aktualisieren, statische Dateien, Start bei belegtem Port, Host/Origin-Schutz, Laden mit Fortschritt und Abbrechen, Download, Umwandeln für WhatsApp, Abbrechen (inkl. ffmpeg-Kindprozess), Aufräumen alter Jobs | ~6 s |
-| `tests/test_ui.py`       | Oberfläche in headless Firefox: Programmanzeige mit Installieren/Aktualisieren, Ladefortschritt, Filter/Häkchen, Sortieren, Ordnerauswahl, Download (auch Startfehler und Umwandeln), Wiederaufnahme nach Neuladen, Abbrechen, Server weg | ~15 s, nur mit `YTGUI_UI=1` |
+| `tests/test_ui.py`       | Oberfläche in headless Firefox: Programmanzeige mit Installieren/Aktualisieren, Ladefortschritt, Filter/Häkchen, Sortieren, Ordnerauswahl, Download (auch Startfehler, Umwandeln und Album-Häkchen), Wiederaufnahme nach Neuladen, Abbrechen, Server weg | ~15 s, nur mit `YTGUI_UI=1` |
 
 Hilfsdateien:
 - `tests/fake_yt_dlp.py`: ersetzt yt-dlp in den Tests. Gibt eine Test-Playlist bzw. typische

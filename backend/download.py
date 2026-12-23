@@ -29,6 +29,18 @@ def sonos_args() -> list:
     return shlex.split(config.SONOS_BUILTIN, comments=True)
 
 
+def is_video(key: str) -> bool:
+    return key.startswith("video_")
+
+
+def archive_name(key: str) -> str:
+    """Archiv getrennt für Audio und Video, sonst würde das Video nach dem MP3 übersprungen.
+
+    Audio behält den Namen von früher (gemeinsames Archiv), damit nichts doppelt geladen wird.
+    """
+    return "archiv-video.txt" if is_video(key) else "archiv.txt"
+
+
 def build_cmd(o: dict) -> list:
     """Baut den yt-dlp-Befehl aus den Optionen des Frontends (ohne Nebeneffekte)."""
     url = (o.get("url") or "").strip()
@@ -56,11 +68,13 @@ def build_cmd(o: dict) -> list:
         if indices[0] < 1:
             raise ValueError("Ungültige Auswahl.")
         cmd += ["--yes-playlist", "-I", ",".join(map(str, indices))]
+        if o.get("album") and not is_video(key):
+            cmd += config.ALBUM_ARGS
     else:
         cmd += ["--no-playlist", "-o", NAME_SINGLE]
 
     if o.get("archive"):
-        cmd += ["--download-archive", str(outdir / "archiv.txt")]
+        cmd += ["--download-archive", str(outdir / archive_name(key))]
     cookies = o.get("cookies") or ""
     if cookies:
         cmd += ["--cookies-from-browser", cookies]

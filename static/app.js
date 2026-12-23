@@ -31,7 +31,7 @@ async function api(path, body) {
 }
 
 // ---------- Einstellungen merken ----------
-const SAVE = ["maxdur", "words", "format", "outdir", "folder", "archive", "cookies"];
+const SAVE = ["maxdur", "words", "format", "outdir", "folder", "album", "archive", "cookies"];
 async function loadSettings() {
   const s = JSON.parse(localStorage.getItem("ytgui") || "{}");
   for (const k of SAVE) if (k in s) {
@@ -181,10 +181,15 @@ async function pollLoad(url, id) {
   loadEnd();
   info = t.result; info.url = url;
   $("pltitle").textContent = (info.playlist ? "Playlist: " : "Video: ") + info.title;
-  show("folderwrap", info.playlist);
+  show("folderwrap", info.playlist); showAlbum();
   show("listcard"); show("optcard");
   buildTable(); applyFilter();
 }
+// „Playlist als ein Album“ gibt es nur für Playlists und Audioformate
+function showAlbum() {
+  show("albumwrap", !!info?.playlist && !$("format").value.startsWith("video_"));
+}
+$("format").addEventListener("change", showAlbum);
 // Zeigt den Stand: erst Seiten der Liste (Gesamtzahl unbekannt → wandernder Balken),
 // dann Eintrag x von y (Balken füllt sich).
 function showLoad(t) {
@@ -216,7 +221,7 @@ $("go").onclick = async () => {
     const r = await api("/api/download", {
       url: info.url, playlist: info.playlist, indices: info.entries.filter(e => e.on).map(e => e.index),
       format: $("format").value, outdir: $("outdir").value, folder: $("folder").checked,
-      archive: $("archive").checked, cookies: $("cookies").value,
+      album: $("album").checked, archive: $("archive").checked, cookies: $("cookies").value,
     });
     watch(r.job);
   } catch (err) { say("gomsg", err.message, true); count(); }

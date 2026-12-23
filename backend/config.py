@@ -43,6 +43,8 @@ SONOS_BUILTIN = r'''
 -o "%(title)s.%(ext)s"
 '''
 
+# Namen von Videoformaten fangen mit „video_“ an: Danach richten sich das Archiv (download.archive_name)
+# und das Häkchen „Playlist als ein Album“ (nur bei Audio; ebenso in static/app.js).
 FORMATS = {
     # Sonos: Einstellungen aus SONOS_BUILTIN (siehe download.sonos_args); -o/-P der GUI haben Vorrang
     "sonos": None,
@@ -55,6 +57,11 @@ FORMATS = {
     "audio_mp3": ["-t", "mp3", "--embed-metadata", "--embed-thumbnail"],
     "audio_orig": ["-f", "ba/b", "-x", "--embed-metadata"],
 }
+# Playlist als ein Album: gleicher Albumname und Albuminterpret bei allen Titeln, sonst zerfällt das Album.
+# Kommt nach den Optionen des Formats und überschreibt damit Album/Albuminterpret aus SONOS_BUILTIN.
+ALBUM_ARGS = ["--parse-metadata", "%(playlist_title)s:%(album)s",
+              "--parse-metadata", "Verschiedene Interpreten:%(album_artist)s",
+              "--parse-metadata", "%(playlist_index)s:%(track_number)s"]
 # Diese Formate werden nach dem Download in H.264/AAC umgewandelt, falls nötig
 CONVERT_FORMATS = {"video_whatsapp"}
 COOKIE_BROWSERS = {"", "firefox", "chrome", "chromium", "brave", "edge", "opera", "vivaldi"}
